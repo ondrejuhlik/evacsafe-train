@@ -61,11 +61,20 @@
 # ------------------------------------------------------------
 # 6) Modely - pouze release, ne checkpointy
 # ------------------------------------------------------------
+# POZOR: v .gitignore uvozuje komentar '#' jen na ZACATKU radku.
+# Koncovy komentar se stane soucasti patternu a pravidlo prestane
+# matchovat cokoli. Proto jsou popisky na samostatnych radcich.
+#
+# .pth  - PyTorch vahy (MLP pro RSET, sekvencni model krivky)
+# .ubj  - XGBoost native format
+# .txt  - LightGBM booster dump
+# .json - scaler, feature order, metriky
+# .yaml - manifest modelu (bez nej je vaha neinterpretovatelna)
 !02_model/release/**/*.pth
-!02_model/release/**/*.json      # scaler, feature order, metriky
-!02_model/release/**/*.yaml      # manifest modelu
-!02_model/release/**/*.txt       # LightGBM booster dump
-!02_model/release/**/*.ubj       # XGBoost native
+!02_model/release/**/*.ubj
+!02_model/release/**/*.txt
+!02_model/release/**/*.json
+!02_model/release/**/*.yaml
 
 # ------------------------------------------------------------
 # 7) Dokumentace kdekoli
