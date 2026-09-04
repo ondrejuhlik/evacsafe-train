@@ -1,0 +1,90 @@
+# ============================================================
+# train_rset.yaml - hyperparametry pro skalarni RSET
+#
+# Verzuji se oba frameworky (rozhodnuti uzivatele): PyTorch MLP i
+# gradient boosting. V tunelovem projektu byl GBM na skalarech
+# merietelne lepsi - proto je zde jako plnohodnotna varianta, ne baseline
+# k zahozeni.
+# ============================================================
+
+seed: 42
+
+split:
+  # NIKDY nahodny split - 30 runu tehoz scenare by zpusobilo leakage.
+  strategy: GroupKFold
+  group_column: Scenario
+  n_splits: 5
+  holdout_fraction: 0.15               # scenare drzene mimo CV uplne
+
+target:
+  column: RSET
+  # Per-run predikce + agregace na scenar (Approach B) prekonala
+  # prímou per-scenario predikci.
+  aggregation: per_run_then_aggregate
+
+sampling:
+  # U soupravy bude kongesce dominantni rezim (uzke pruchody 1,1 m),
+  # proto stratifikovany oversampling planovan hned, ne jako oprava.
+  stratified_oversampling:
+    enabled: true
+    stratify_on: CongestionPenalty
+    # TODO: prahy dolatit az na realnem rozdeleni vlakoveho datasetu.
+    bins: [0, 30, 80, 200, null]
+    target_weights: [1.0, 1.0, 2.0, 4.0]
+
+models:
+  mlp:
+    enabled: true
+    framework: pytorch
+    hidden_layers: [256, 128, 64]
+    activation: relu
+    dropout: 0.15
+    batch_norm: true
+    optimizer: adam
+    learning_rate: 1.0e-3
+    weight_decay: 1.0e-5
+    batch_size: 512
+    max_epochs: 400
+    early_stopping_patience: 30
+    loss: huber                        # Huber - robustni k RSET outlierum
+    huber_delta: 10.0
+    scaler: standard
+    device: cuda                       # RTX 4060; fallback cpu
+
+  xgboost:
+    enabled: true
+    objective: "reg:pseudohubererror"
+    huber_slope: 10.0
+    n_estimators: 2000
+    learning_rate: 0.03
+    max_depth: 8
+    subsample: 0.8
+    colsample_bytree: 0.8
+    min_child_weight: 5
+    reg_lambda: 1.0
+    early_stopping_rounds: 100
+    tree_method: hist
+    device: cuda
+
+  lightgbm:
+    enabled: true
+    objective: huber
+    alpha: 10.0
+    n_estimators: 2000
+    learning_rate: 0.03
+    num_leaves: 63
+    min_data_in_leaf: 20
+    feature_fraction: 0.8
+    bagging_fraction: 0.8
+    bagging_freq: 5
+
+optuna:
+  enabled: false                       # volitelne ladeni
+  n_trials: 100
+  storage: null                        # trials patri do checkpoints/ (ignorovano)
+
+# Prahove metriky pro promoci checkpoints/ -> release/ (--autocommit).
+release_gates:
+  r2_min: 0.97
+  mae_max: 12.0                        # [s]
+  mape_max: 4.0                        # [%]

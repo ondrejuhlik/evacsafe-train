@@ -1,0 +1,508 @@
+# ============================================================
+# features_train.yaml - feature set evakuace zeleznicni soupravy
+#
+# NAVRHOVA ZASADA (rozhodnuti uzivatele):
+#   Uvodni sada obsahuje VSECHNY teoreticky relevantni features.
+#   Prorezavani (korelacni analyza) prijde teprve pote, v
+#   03_Build_Training_Data.py - stejne jako v tunelovem projektu, kde
+#   z 32 raw sloupcu zbylo po prorezani 23 finalnich
+#   (viz 00_publikace/data/50910.xlsx). NEPROREZAVAT rucne pri navrhu.
+#
+# ODVOZENO Z: 00_publikace/code/features.py (v5) + normativni kotvy.
+# Cast tunelovych features vypada uplne - jsou pro zeleznici
+# nepouzitelne (viz sekce H).
+#
+# Kind:
+#   scenario_param - generovano v 01_Simulace.py (vstup do Pathfinderu)
+#   realized_stat  - parsovano z occupant souboru per run
+#   derived        - dopocitano v 03_Build_Training_Data.py
+#   categorical    - kategorialni, one-hot pri treninku
+#
+# Rozsahy: hodnota z normy/datasheetu = zdroj uveden. TODO = doladit
+# az na realnem datasetu, NIKDY ne ze zakaznickeho CAD (CONTEXT.md 5.1).
+# ============================================================
+
+version: 1
+schema: evacsafe_train_features
+
+# ------------------------------------------------------------
+# Fyzikalni konstanty pro derivovane features
+# ------------------------------------------------------------
+constants:
+  specific_flow:
+    value: 1.30
+    unit: "persons/(m*s)"
+    source: "SFPE Handbook - specific flow, level route / doorway"
+    note: "Vstup do hydraulickeho frontoveho clenu AnalyticalRSET."
+  ws_min_physical:
+    value: 0.30
+    unit: "m/s"
+    source: "Predtechenskii a Milinskii; Fruin - dolni hranice chuze"
+    note: "Hard filtr, viz data_validation.TRAINING_HARD_FILTERS."
+
+# ============================================================
+# A) GEOMETRIE SOUPRAVY (rolling stock)
+# ============================================================
+geometry_rolling_stock:
+  - name: CountWagons
+    unit: "-"
+    kind: scenario_param
+    range: [1, 8]
+    source: "TSI LOC+PAS; provozni delky souprav"
+    note: >
+      ZAMERNE NENI CountCars. V tunelovem datasetu znamena CountCars
+      pocet osobnich automobilu - kolize nazvu mezi repozitari by byla
+      pro ctenare obou matouci.
+  - name: LenWagon
+    unit: "m"
+    kind: scenario_param
+    range: [26.45, 26.85]
+    source: "Viaggio Comfort - delka pres narazniky 26 850 / 26 500 / 26 450 mm"
+  - name: WidthWagon
+    unit: "m"
+    kind: scenario_param
+    range: [2.65, 2.90]
+    source: "Viaggio Comfort - 2 825 mm"
+  - name: WidthAisle
+    unit: "m"
+    kind: scenario_param
+    range: [0.55, 1.20]
+    source: "Viaggio Comfort - pruchod 1 100 mm; TSI LOC+PAS pruchodne profily"
+    note: >
+      KLICOVA FEATURE. Jednorozmerne hrdlo - u soupravy dominantni
+      kongesni rezim, obdoba Lanes v tunelu, ale fyzikalne prisnejsi.
+  - name: WidthGangway
+    unit: "m"
+    kind: scenario_param
+    range: [0.55, 1.10]
+    source: "TSI LOC+PAS - pruchod mezi vozy"
+    note: "Relevantni zejmena pro EgressMode = adjacent_wagon."
+  - name: CountVestibulesPerWagon
+    unit: "-"
+    kind: scenario_param
+    range: [1, 2]
+    source: "TSI LOC+PAS; usporadani Viaggio Comfort"
+  - name: LenVestibule
+    unit: "m"
+    kind: scenario_param
+    range: [1.5, 4.0]
+    source: "TODO: datasheety - nastupni prostor"
+    note: "Bufferova zona pred dvermi; ovlivnuje tvorbu front."
+  - name: SeatPitch
+    unit: "m"
+    kind: scenario_param
+    range: [0.85, 2.10]
+    source: "TODO: datasheety - rozestup sedadel 2. / 1. trida"
+  - name: CountSeatsPerRow
+    unit: "-"
+    kind: scenario_param
+    range: [3, 4]
+    source: "usporadani 2+1 / 2+2"
+  - name: CountSeatsPerWagon
+    unit: "-"
+    kind: scenario_param
+    range: [40, 110]
+    source: "TODO: datasheety"
+  - name: CountSeatsTotal
+    unit: "-"
+    kind: derived
+    formula: "CountWagons * CountSeatsPerWagon"
+    note: "Jmenovatel pro LoadFactor."
+  - name: HeightFloorToTOR
+    unit: "m"
+    kind: scenario_param
+    range: [0.60, 1.30]
+    source: "Viaggio Comfort - podlaha 1 250 mm nad TK; nizkopodlazni ~600 mm"
+
+# ============================================================
+# B) DVERE (vychody ze soupravy)
+# ============================================================
+doors:
+  - name: CountDoorsPerWagon
+    unit: "-"
+    kind: scenario_param
+    range: [1, 4]
+    source: "TSI LOC+PAS"
+  - name: WidthDoor
+    unit: "m"
+    kind: scenario_param
+    range: [0.70, 1.70]
+    source: "Viaggio Comfort - 2 x 850 mm; TSI LOC+PAS min. sirka dveri"
+  - name: CountDoorsTotal
+    unit: "-"
+    kind: derived
+    formula: "CountWagons * CountDoorsPerWagon"
+  - name: CountDoorsAvail
+    unit: "-"
+    kind: scenario_param
+    range: [1, 32]
+    source: "scenarova variace - blokace dveri (porucha, strana do kolejiste)"
+    note: >
+      Obdoba CountSideExit. Dostupnost detekovat summary-based
+      "any run" pravidlem (Total_Use > 0 v >= 1 z 30 runu) - PFD soubory
+      dostupnost neposkytuji parsovatelne (CONTEXT.md 5.3).
+  - name: RatioDoorsAvail
+    unit: "-"
+    kind: derived
+    formula: "CountDoorsAvail / CountDoorsTotal"
+  - name: DoorStep
+    unit: "m"
+    kind: scenario_param
+    range: [3.0, 30.0]
+    source: "odvozeno z LenWagon a CountDoorsPerWagon"
+    note: >
+      Obdoba ExitStep. POZOR na tunelovy precedens: pro CountSideExit == 1
+      byl ExitStep bezvyznamny a nahrazoval se NaN. Zde stejne pro
+      CountDoorsAvail == 1.
+  - name: DoorOrigin
+    unit: "m"
+    kind: derived
+    range: [0.0, 215.0]
+    note: "Podelna pozice nejblizsich POUZITELNYCH dveri; obdoba ExitOrigin."
+  - name: WidthEgressEff
+    unit: "m"
+    kind: derived
+    formula: "CountDoorsAvail * WidthDoor"
+    note: "Efektivni celkova vystupni sirka - jmenovatel frontoveho clenu."
+
+# ============================================================
+# C) CIL EVAKUACE (egress target)
+# ============================================================
+egress_target:
+  - name: EgressMode
+    unit: "-"
+    kind: categorical
+    levels:
+      - walkway_to_station    # skrze evakuacni lavku do stanice
+      - train_exterior_only   # pouze ven z vlaku (prostor tunelu / kolejiste)
+      - adjacent_wagon        # do jineho vagonu
+      - direct_to_station     # primo do stanice (souprava u nastupiste)
+    source: "rozhodnuti uzivatele; TSI SRT - scenare evakuace v tunelu"
+    note: >
+      Nahrazuje tunelovou binarni feature Entrance. Ctyri rezimy se
+      fyzikalne chovaji odlisne (vyskovy rozdil, sirka cile, navazna
+      trasa). OTEVRENA OTAZKA: jeden model s touto feature vs. ctyri
+      separatni modely - rozhodnout po prvni diagnostice.
+  - name: WidthWalkway
+    unit: "m"
+    kind: scenario_param
+    range: [0.70, 1.50]
+    source: "TSI SRT (EU 1303/2014) - lavka min. 0,75 m; CSN 73 7508"
+    note: "Platna jen pro EgressMode = walkway_to_station."
+  - name: HeightWalkwayToTOR
+    unit: "m"
+    kind: scenario_param
+    range: [0.20, 1.30]
+    source: "CSN 73 7508; TSI SRT"
+  - name: PlatformHeight
+    unit: "m"
+    kind: scenario_param
+    range: [0.00, 0.76]
+    source: "TSI INF - 550 mm a 760 mm nad TK"
+    note: "0 = evakuace na uroven kolejiste (train_exterior_only)."
+  - name: WidthPlatform
+    unit: "m"
+    kind: scenario_param
+    range: [2.0, 12.0]
+    source: "TSI INF / CSN; TODO potvrdit rozsah pro pilot"
+  - name: StepDrop
+    unit: "m"
+    kind: derived
+    formula: "HeightFloorToTOR - egress_surface_height(EgressMode)"
+    note: >
+      Vyskovy rozdil podlaha -> cilova plocha. Pro train_exterior_only
+      az ~1,25 m (seskok), pro direct_to_station ~0,5 m, pro
+      adjacent_wagon 0. Vstup do EgressStepTime.
+  - name: DistToStation
+    unit: "m"
+    kind: scenario_param
+    range: [0.0, 1000.0]
+    source: "TSI SRT - vzdalenosti mezi vychody v tunelu; TODO zuzit dle pilotu"
+    note: "Podelna vzdalenost po lavce k vychodu do stanice."
+  - name: CountStationExits
+    unit: "-"
+    kind: scenario_param
+    range: [1, 4]
+    source: "TODO"
+
+# ============================================================
+# D) OBSAZENOST A SKLADBA POPULACE
+# ============================================================
+occupancy:
+  - name: CountOcc
+    unit: "persons"
+    kind: scenario_param
+    range: [10, 900]
+    source: "kapacita soupravy x LoadFactor"
+    note: "MVP pozaduje vliv obsazenosti jako vystup - prvotridni feature."
+  - name: LoadFactor
+    unit: "-"
+    kind: scenario_param
+    range: [0.10, 1.60]
+    source: "provozni obsazenost; > 1.0 = stojici cestujici"
+  - name: CountOccPerWagonMean
+    unit: "persons"
+    kind: realized_stat
+  - name: CountOccPerWagonMax
+    unit: "persons"
+    kind: realized_stat
+    note: "Nerovnomernost obsazeni - kriticky vuz urcuje frontu."
+  - name: CountOccPerWagonStd
+    unit: "persons"
+    kind: realized_stat
+  - name: RatioStanding
+    unit: "-"
+    kind: scenario_param
+    range: [0.0, 0.6]
+    source: "odvozeno z LoadFactor > 1"
+  - name: RatioPRM
+    unit: "-"
+    kind: scenario_param
+    range: [0.0, 0.15]
+    source: "TSI PRM (EU 1300/2014)"
+    note: "Osoby se snizenou pohyblivosti - obdoba skladby vozidel v tunelu."
+  - name: RatioLuggage
+    unit: "-"
+    kind: scenario_param
+    range: [0.0, 0.8]
+    source: "TODO: dalkova vs. primestska doprava"
+    note: "Zavazadlo snizuje efektivni sirku pruchodu a rychlost ve dverich."
+  - name: RatioChildren
+    unit: "-"
+    kind: scenario_param
+    range: [0.0, 0.3]
+    source: "TODO"
+  - name: RatioElderly
+    unit: "-"
+    kind: scenario_param
+    range: [0.0, 0.4]
+    source: "TODO"
+  - name: DensAisle
+    unit: "persons/m2"
+    kind: derived
+    formula: "CountOcc / (CountWagons * LenWagon * WidthAisle)"
+    note: "Obdoba DensPerLane; jmenovatel je plocha pruchodu, ne cela podlaha."
+  - name: DensWagonMax
+    unit: "persons/m2"
+    kind: derived
+    formula: "CountOccPerWagonMax / (LenWagon * WidthAisle)"
+
+# ============================================================
+# E) VZDALENOSTI (realizovane, per run, k POUZITELNYM dverim)
+# ============================================================
+distances:
+  - name: Distmean
+    unit: "m"
+    kind: realized_stat
+  - name: Diststd
+    unit: "m"
+    kind: realized_stat
+  - name: Distmin
+    unit: "m"
+    kind: realized_stat
+  - name: Distmax
+    unit: "m"
+    kind: realized_stat
+  - name: DistPreEvacmax
+    unit: "m"
+    kind: realized_stat
+    note: "Vzdalenost osoby s maximalnim pre-evacuation casem."
+  - name: DistWSmin
+    unit: "m"
+    kind: realized_stat
+    note: >
+      Vzdalenost NEJPOMALEJSI osoby k nejblizsim pouzitelnym dverim.
+      Vstup do AnalyticalRSET. Analogie usable_exits() z features.py v5:
+      pocitat POUZE k dostupnym dverim, jinak kontaminace datasetu
+      (v tunelu zasahla ~67 % radku).
+
+# ============================================================
+# F) BEHAVIORALNI (realizovane statistiky)
+# ============================================================
+behavioral:
+  - name: WSmin
+    unit: "m/s"
+    kind: realized_stat
+    range: [0.30, 1.80]
+    source: "Predtechenskii a Milinskii; Fruin - dolni hranice 0,3 m/s"
+    note: "Hard filtr. NEPROREZAVAT - vstup do AnalyticalRSET."
+  - name: WSmean
+    unit: "m/s"
+    kind: realized_stat
+    range: [0.30, 1.80]
+    source: "Fruin; SFPE Handbook"
+  - name: WSstd
+    unit: "m/s"
+    kind: realized_stat
+  - name: WSmax
+    unit: "m/s"
+    kind: realized_stat
+  - name: PreEvacmin
+    unit: "s"
+    kind: realized_stat
+  - name: PreEvacmean
+    unit: "s"
+    kind: realized_stat
+    range: [0.0, 600.0]
+    source: "PD 7974-6 - pre-travel activity time"
+  - name: PreEvacstd
+    unit: "s"
+    kind: realized_stat
+  - name: PreEvacmax
+    unit: "s"
+    kind: realized_stat
+    range: [0.0, 900.0]
+    source: "PD 7974-6"
+    note: "Vstup do AnalyticalRSET. NEPROREZAVAT."
+
+# ============================================================
+# G) DERIVOVANE PHYSICS-INFORMED FEATURES
+#    Fyzikalni kotva - odstranuje black-box namitku v safety aplikaci.
+# ============================================================
+derived_physics:
+  - name: QueueTimeDoor
+    unit: "s"
+    kind: derived
+    formula: "CountOcc / (specific_flow * WidthEgressEff)"
+    source: "SFPE hydraulicky model - N / (Fs * W_eff)"
+    note: "Frontovy cas na dverich. U soupravy typicky vazajici clen."
+  - name: QueueTimeAisle
+    unit: "s"
+    kind: derived
+    formula: "CountOccPerWagonMax / (specific_flow * WidthAisle)"
+    note: "Frontovy cas v pruchodu vozu - druhy kandidat na hrdlo."
+  - name: EgressStepTime
+    unit: "s"
+    kind: derived
+    formula: "step_time_model(StepDrop, RatioPRM, EgressMode)"
+    note: >
+      Casova penalizace prekonani vyskoveho rozdilu (seskok 1,25 m do
+      kolejiste vs. krok na nastupiste). TODO: kalibrovat na Pathfinder
+      vystupech - zatim linearni model v StepDrop.
+  - name: TravelTimeCritical
+    unit: "s"
+    kind: derived
+    formula: "DistWSmin / WSmin"
+    note: "Dochozi cas nejpomalejsi osoby - tunelovy clen beze zmeny."
+
+  # ---- FYZIKALNI KOTVA -------------------------------------
+  - name: AnalyticalRSETWalk
+    unit: "s"
+    kind: derived
+    formula: "PreEvacmax + DistWSmin / WSmin"
+    source: "rovnice 1, Safety Science 203 (2026) 107348"
+    note: >
+      Tunelova podoba kotvy, ZACHOVANA BEZE ZMENY pro srovnatelnost
+      mezi prostredimi. U soupravy sama nestaci - neobsahuje frontovy
+      clen, a kongesce je zde dominantni rezim.
+  - name: AnalyticalRSET
+    unit: "s"
+    kind: derived
+    formula: >
+      PreEvacmax + DistWSmin / WSmin
+      + max(QueueTimeDoor, QueueTimeAisle) + EgressStepTime
+    source: "rovnice 1 rozsirena hydraulickym frontovym clenem (SFPE)"
+    note: >
+      HLAVNI FYZIKALNI KOTVA vlakove varianty. max() misto sumy zamerne:
+      hrdla se v case prekryvaji, vazajici je to uzsi - scitani by
+      systematicky nadhodnocovalo. ROZHODNUTI K OVERENI: porovnat
+      max() vs. sum() na prvnim datasetu a vysledek zapsat do 05_docs.
+      Pri cteni SHAP pozor - kotva vypada marginalizovane, protoze
+      model ji rekonstruuje z konstituentnich features.
+  - name: PreEvacRSETRatio
+    unit: "-"
+    kind: derived
+    formula: "PreEvacmax / AnalyticalRSET"
+    note: "Podil pre-evakuacni faze na celkovem case."
+  # ----------------------------------------------------------
+
+  - name: BottleneckRatio
+    unit: "-"
+    kind: derived
+    formula: "WidthEgressEff / WidthAisle"
+    note: "Ktere hrdlo vaze: < 1 dvere, > 1 pruchod."
+  - name: AisleBottleIndex
+    unit: "persons/m"
+    kind: derived
+    formula: "CountOccPerWagonMax / WidthAisle"
+  - name: DoorFlowIndex
+    unit: "persons/m"
+    kind: derived
+    formula: "CountOcc / WidthEgressEff"
+    note: "Obdoba FlowBottleIndex, prepocitana na sirku misto poctu."
+  - name: DoorDensPressure
+    unit: "persons"
+    kind: derived
+    formula: "CountOcc / max(CountDoorsAvail, 1)"
+    note: "Obdoba ExitDensPressure vcetne osetreni deleni nulou."
+  - name: MobilityRatio
+    unit: "-"
+    kind: derived
+    formula: "(1 / PreEvacmean) * (1 / DensAisle)"
+    source: "tunelovy precedens - features.py v5"
+  - name: PreEvacDensImpact
+    unit: "-"
+    kind: derived
+    formula: "PreEvacmean * DensAisle"
+  - name: CongestionPenalty
+    unit: "s"
+    kind: derived
+    formula: "RSET - AnalyticalRSET"
+    note: >
+      NENI vstupni feature - target-derived diagnostika. Slouzi jako
+      stratifikacni promenna pro oversampling (train_rset.yaml) a
+      k identifikaci znameho failure modu (v tunelu > 200 s = 0,5 %
+      dat, MAE 57 s, prevazuji podhodnoceni).
+
+# ============================================================
+# H) TUNELOVE FEATURES, KTERE ZAMERNE VYPADAVAJI
+#    Dokumentace, ne konfigurace. Duvod uveden u kazde.
+# ============================================================
+dropped_from_tunnel:
+  LaneWidth: "silnicni pruh - v zeleznicnim kontextu nema obdobu"
+  Lanes: "pocet jizdnich pruhu - nahrazeno WidthAisle (1D hrdlo)"
+  SidewalkWidth: "chodnik v tunelu - nahrazeno WidthWalkway (evakuacni lavka)"
+  LenTraffic: "delka kolony vozidel - nahrazeno CountWagons * LenWagon"
+  CountCars: "pocet osobnich automobilu - nazev prevzat pro jiny vyznam, viz CountWagons"
+  CountTrucks: "skladba vozidel neexistuje - nahrazeno skladbou populace (RatioPRM, RatioLuggage)"
+  CountBuses: "dtto"
+  CountOccCars: "obsazenost per typ vozidla - nahrazeno CountOccPerWagon*"
+  CountOccTrucks: "dtto"
+  CountOccBuses: "dtto"
+  RatioCars: "podil typu vozidel - bez obdoby"
+  RatioTrucks: "dtto"
+  RatioBuses: "dtto"
+  DistBusmean: "vzdalenosti per typ vozidla - nahrazeno Dist* bez stratifikace typem"
+  DistBusstd: "dtto"
+  DistBusmax: "dtto"
+  DistTruckmean: "dtto"
+  DistTruckstd: "dtto"
+  DistTruckmax: "dtto"
+  DistCarmean: "dtto"
+  DistCarstd: "dtto"
+  DistCarmax: "dtto"
+  DensGlobal: "hustota na delku kolony - nahrazeno DensAisle"
+  DensPerLane: "hustota na pruh - nahrazeno DensAisle / DensWagonMax"
+  Entrance: "binarni blokace portalu - nahrazeno ctyrurovnovym EgressMode"
+  ExitDensPressure: "prejmenovano na DoorDensPressure"
+  FlowBottleIndex: "delitel (Lanes + CountSideExit) nema obdobu - nahrazeno DoorFlowIndex"
+
+# ============================================================
+# Cile modelu (MVP dle katalogu pozadavku odberatele)
+# ============================================================
+targets:
+  rset:
+    column: RSET
+    unit: "s"
+    script: 04_Train_RSET.py
+  evac_curve:
+    unit: "persons(t)"
+    script: 05_Train_EvacCurve.py
+    note: "Zdroj: s_doors.csv - time-series pruchodu per dvere."
+  exit_proportion:
+    unit: "-"
+    script: 06_Train_ExitProp.py
+    note: >
+      Row-per-exit architektura (jeden radek = jedny dvere), NE
+      fixed-slot multi-output: zadny slot-ordering bias, zadna sparsity
+      z paddingu.

@@ -1,0 +1,40 @@
+# ============================================================
+# paths.yaml - lokalni cesty k datum (mimo git, viz .gitignore sekce 3)
+#
+# TODO(user): potvrdit, kam Pathfinder uklada vystupy pro soupravy
+#   (lokalni disk vs. sitovy disk). Do te doby platí cesty relativni
+#   ke korenu repozitare.
+# ============================================================
+
+# Koren repozitare se dopocita za behu (Path(__file__).parents[2]);
+# relativni cesty nize se resolvuji proti nemu.
+repo_relative: true
+
+data:
+  raw: 03_data/00_raw                  # {sim}_{run}_dataset.csv, _summary.txt, _s_doors.csv
+  interim: 03_data/01_interim
+  processed: 03_data/02_processed      # unified_dataset.parquet + dataset_manifest.yaml
+
+  unified_dataset: 03_data/02_processed/unified_dataset.parquet
+  dataset_manifest: 03_data/02_processed/dataset_manifest.yaml
+  accepted_scenarios: 03_data/01_interim/accepted_scenarios.csv
+
+model:
+  release: 02_model/release
+  checkpoints: 02_model/checkpoints
+
+results: 04_results
+scratch: 99_scratch
+
+# Pathfinder instalace - potreba pro 01_Simulace.py (davkove spousteni).
+# TODO(user): doplnit skutecnou cestu k pathfinder.exe / results CLI.
+pathfinder:
+  exe: null
+  results_exe: null
+  template_pfd: null                   # sablona geometrie soupravy
+
+# Podklady zakaznika (Sprava zeleznic). TVRDE PRAVIDLO (CONTEXT.md 5.1):
+# vstupuji POUZE do held-out validace a konfigurace pilotu, NIKDY do treninku.
+customer:
+  validation_only: 03_data/01_interim/customer_holdout
+  pilot_config: null
