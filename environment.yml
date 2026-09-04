@@ -1,0 +1,69 @@
+# ============================================================
+# environment.yml - conda prostredi pro EvacSafe Train
+#
+#   conda env create -f environment.yml
+#   conda activate evacsafe-train
+#
+# Reprodukovatelnost je u tohoto projektu soucasti obhajitelnosti
+# vysledku, proto jsou verze fixovane (==).
+#
+# STAV FIXACE VERZI:
+#   Balicky s presnou verzi (==) jsou overene na tomto stroji
+#   (anaconda3 base, Windows x64, Python 3.12.7).
+#   Balicky s >= jeste nainstalovane NEJSOU (torch, xgboost, lightgbm,
+#   shap, optuna). Zafixovat je na == az po prvni uspesne instalaci -
+#   vypsat `conda env export --no-builds` a doplnit sem. Vymyslet
+#   cislo verze predem by prostredi rozbilo.
+# ============================================================
+
+name: evacsafe-train
+
+channels:
+  - conda-forge
+  - defaults
+
+dependencies:
+  - python=3.12.7
+
+  # ---- jadro (overene verze z anaconda3 base) ----
+  - numpy==1.26.4
+  - pandas==3.0.3
+  - pyarrow==24.0.0
+  - scipy==1.13.1
+  - scikit-learn==1.5.1
+  - pyyaml==6.0.1
+  - openpyxl==3.1.5
+  - matplotlib==3.9.2
+
+  # numexpr/bottleneck: base env ma starsi verze, nez pandas 3.x chce,
+  # a hlasi to warningem pri kazdem importu. Zde rovnou novejsi.
+  - numexpr>=2.10.2
+  - bottleneck>=1.4.2
+
+  # ---- gradient boosting baseline (dosud neinstalovano) ----
+  - xgboost>=2.1
+  - lightgbm>=4.5
+
+  # ---- interpretabilita a ladeni ----
+  - shap>=0.46
+  - optuna>=4.0
+
+  - pip
+  - pip:
+      # PyTorch s CUDA buildem - conda-forge dodava CPU build, proto pip
+      # s oficialnim indexem. Stroj ma RTX 4060 (Ada, CUDA 12.x).
+      # TODO(user): overit `nvidia-smi` a pripadne zmenit cu124 na
+      # odpovidajici verzi; pak zafixovat presnou verzi torch.
+      - --extra-index-url https://download.pytorch.org/whl/cu124
+      - torch>=2.4
+
+# ------------------------------------------------------------
+# POZNAMKA K pandas 3.x
+# ------------------------------------------------------------
+# Base env ma pandas 3.0.3, zatimco referencni tunelovy kod v
+# 00_publikace/code byl psan pro pandas 2.x. Pri prenosu parsovaci
+# logiky do 02_Dataset.py pozor zejmena na:
+#   - zmenene chovani copy-on-write,
+#   - zmeny v .apply / .groupby vystupech,
+#   - striktnejsi dtype inference pri read_csv.
+# Referencni kod NEUPRAVOVAT - je to archiv publikovane varianty.

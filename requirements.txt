@@ -1,0 +1,36 @@
+# ============================================================
+# requirements.txt - pip fallback pro EvacSafe Train
+# Preferovana cesta je environment.yml (uzivatel je na Anaconda).
+#
+#   python -m venv .venv && .venv\Scripts\activate
+#   pip install -r requirements.txt
+#
+# Fixace verzi (==) = overeno na tomto stroji.
+# Minimalni verze (>=) = jeste nenainstalovano; zafixovat po prvni
+# uspesne instalaci pres `pip freeze`. Viz environment.yml.
+# ============================================================
+
+# ---- jadro ----
+numpy==1.26.4
+pandas==3.0.3
+pyarrow==24.0.0
+scipy==1.13.1
+scikit-learn==1.5.1
+PyYAML==6.0.1
+openpyxl==3.1.5
+matplotlib==3.9.2
+numexpr>=2.10.2
+bottleneck>=1.4.2
+
+# ---- PyTorch (MLP pro RSET, sekvencni model pro evakuacni krivku) ----
+# CUDA build pro RTX 4060; pro CPU-only vynechat --extra-index-url.
+--extra-index-url https://download.pytorch.org/whl/cu124
+torch>=2.4
+
+# ---- gradient boosting (RSET; v tunelu meritelne lepsi na skalarech) ----
+xgboost>=2.1
+lightgbm>=4.5
+
+# ---- interpretabilita a ladeni ----
+shap>=0.46
+optuna>=4.0
