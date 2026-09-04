@@ -1,0 +1,8 @@
+* text=auto eol=lf
+
+# Binarni artefakty - nikdy nediffovat ani neprevadet EOL
+*.pth binary
+*.ubj binary
+*.parquet binary
+*.xlsx binary
+*.pdf binary

@@ -1,0 +1,85 @@
+# ============================================================
+# EvacSafe Train (SURROGATE_TRAIN) - whitelist .gitignore
+# Verzuje se: kod v 01_code, release modely v 02_model/release, *.md
+# Vse ostatni (Pathfinder vystupy, datasety, vysledky) do gitu nepatri.
+#
+# Semantika: posledni shoda vyhrava. Ignorovane slozky (sekce 3) stoji
+# PRED whitelisty a whitelisty je neruzi, protoze ignorovana slozka se
+# vubec neprochazi.
+# ============================================================
+
+# ------------------------------------------------------------
+# 1) Ignoruj vse
+# ------------------------------------------------------------
+*
+
+# ------------------------------------------------------------
+# 2) ...ale prochazej podslozky (jinak by whitelist nize nefungoval)
+# ------------------------------------------------------------
+!*/
+
+# ------------------------------------------------------------
+# 3) Tezke slozky vubec neprochazej (rychlost + jistota)
+# ------------------------------------------------------------
+03_data/
+04_results/
+99_scratch/
+02_model/checkpoints/
+00_publikace/data/
+00_publikace/paper/
+**/__pycache__/
+**/.ipynb_checkpoints/
+.venv/
+.idea/
+.vscode/
+
+# ------------------------------------------------------------
+# 4) Povolene soubory v rootu
+# ------------------------------------------------------------
+!.gitignore
+!.gitattributes
+!README.md
+!CLAUDE.md
+!CONTEXT.md
+!requirements.txt
+!environment.yml
+!pyproject.toml
+
+# ------------------------------------------------------------
+# 5) Kod a konfigurace
+# ------------------------------------------------------------
+!01_code/**/*.py
+!01_code/**/*.yaml
+!01_code/**/*.yml
+!01_code/**/*.toml
+!01_code/**/*.ipynb
+
+# Referencni kod publikovane tunelove varianty (read-only archiv).
+# Data a paper te varianty jsou ignorovany v sekci 3.
+!00_publikace/code/**/*.py
+
+# ------------------------------------------------------------
+# 6) Modely - pouze release, ne checkpointy
+# ------------------------------------------------------------
+!02_model/release/**/*.pth
+!02_model/release/**/*.json      # scaler, feature order, metriky
+!02_model/release/**/*.yaml      # manifest modelu
+!02_model/release/**/*.txt       # LightGBM booster dump
+!02_model/release/**/*.ubj       # XGBoost native
+
+# ------------------------------------------------------------
+# 7) Dokumentace kdekoli
+# ------------------------------------------------------------
+!**/*.md
+
+# ------------------------------------------------------------
+# 8) Struktura ignorovanych slozek prezije clone
+# ------------------------------------------------------------
+!**/.gitkeep
+
+# ------------------------------------------------------------
+# 9) Nikdy - i kdyby whitelist propustil
+# ------------------------------------------------------------
+*.env
+*.key
+*credentials*
