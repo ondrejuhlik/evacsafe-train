@@ -141,11 +141,14 @@ def _num(value: float) -> str:
 
     Pathfinder writes full double precision; repr() round-trips exactly and
     drops trailing zeros, so a parse/serialise cycle does not perturb
-    coordinates.
+    coordinates. The exponent is upper-cased because the exporter is Java
+    ("8.32E-17"): the two forms parse identically, but keeping the exporter's
+    spelling makes a git diff between a re-export and a composed file show
+    only the real changes.
     """
     if value == int(value) and abs(value) < 1e15:
         return f"{int(value)}.0"
-    return repr(value)
+    return repr(value).replace("e", "E")
 
 
 class PathfinderModel:
@@ -250,14 +253,24 @@ class PathfinderModel:
         expect_dense(rows, "[edges]")
         for _, body in rows:
             parts = body.split()
-            if parts[0] == "door":
+            # Discriminate on arity, not on the kind name. Both "door" and
+            # "exit_door" carry a node reference (kind node v1 v2), while
+            # "boundary" does not (kind v1 v2). Matching on the literal "door"
+            # silently drops exit_door's last token, and since every wagon
+            # module contains an exit_door that corrupts the geometry.
+            if len(parts) == 4:
                 self.edges.append(
-                    Edge(kind="door", door_node=int(parts[1]),
+                    Edge(kind=parts[0], door_node=int(parts[1]),
                          v1=int(parts[2]), v2=int(parts[3]))
                 )
-            else:
+            elif len(parts) == 3:
                 self.edges.append(
                     Edge(kind=parts[0], v1=int(parts[1]), v2=int(parts[2]))
+                )
+            else:
+                raise ValueError(
+                    f"{self.source}: [edges] row has {len(parts)} tokens, "
+                    f"expected 3 or 4: {body!r}"
                 )
 
         rows = self._rows(self.raw.get("[navmesh]", []))

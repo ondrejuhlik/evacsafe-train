@@ -8,22 +8,38 @@ PRECHOD interfaces into real openings and writes one consist file.
 
 How the interface works (measured on the ICE3neo modules, not assumed)
 ----------------------------------------------------------------------
-A wagon module's PRECHOD door is a STUB: the ``[nodes]`` row and the
-``[doors]`` row exist, but no ``[edges]`` row references it, so the module on
-its own has no opening there and the door node carries no coordinates at all.
-The aperture is the wagon's whole end face -- exactly two verts at the end
-plane, 0.77 m apart, matching the PRECHOD door width.
+A wagon's end face IS the aperture: exactly two verts at the end plane,
+0.77 m apart, matching the PRECHOD door width. In a standalone module that
+aperture is tagged ``exit_door`` -- correctly, since a lone wagon has nowhere
+else to send occupants. The same is true of its boarding and track-side doors.
 
 Welding two modules therefore means:
 
 1. shift the successor by ``x_offset`` = the predecessor's rear plane x,
 2. merge the successor's two front-plane verts onto the predecessor's two
-   rear-plane verts (paired by y, snapped within tolerance),
-3. emit ONE ``door`` edge on the predecessor's rear PRECHOD node spanning that
-   merged vert pair,
-4. collapse the two stub door rows into one door connecting both wagon rooms.
+   rear-plane verts (paired by y, snapped within tolerance), which stitches
+   the two navmeshes,
+3. drop the successor's front PRECHOD node and door row; the predecessor's
+   rear aperture edge survives and becomes the shared opening,
+4. reclassify that edge from ``exit_door`` to ``door``, since it now joins two
+   rooms rather than facing the exterior.
 
-The hand-built ICE3neo consist does exactly this, which is what
+Step 4 is the invariant ``_normalise_door_edge_kinds`` applies everywhere:
+two rooms -> ``door``, one room -> ``exit_door``. Leaving an aperture as
+``exit_door`` would let occupants vanish through it and report a far shorter
+evacuation than reality.
+
+The walkway (LAVKA)
+-------------------
+The walkway module is not a wagon in series: it runs alongside the consist at
+z = 0.5 in its own y band and has no PRECHOD interfaces. Wagons already carry
+the boarding doors and the ramps down to walkway level, hanging on the
+exterior, so attaching it means completing those door rows AND weaving the
+apertures into the walkway mesh -- see ``_stitch_walkway_mesh``. Filling in
+the doors table alone is not enough: Pathfinder routes on the navmesh, so an
+opening exists only where both rooms' triangles share the aperture's verts.
+
+The hand-built ICE3neo consist does all of this, which is what
 ``--verify-against`` checks.
 
 Interface roles
@@ -44,11 +60,17 @@ catalogue uniform and the model files self-describing; it is not required for
 composition. Two nodes named identically within one module still cannot be
 told apart, so the two roles must carry DIFFERENT names.
 
-Not implemented yet (deliberately, per user scope)
---------------------------------------------------
-The LAVKA walkway room and its doors to each wagon's _VYSTUP room. Wagon
-modules contain no walkway; the assembled consist gets one 800 m room. Until
-that is added, a composed file has no egress route out of the train.
+Known limitations
+-----------------
+* The walkway is used as authored: it is never shifted or trimmed, so its
+  length and the position of EXIT1 within it are properties of the
+  infrastructure. A consist longer than the walkway is not detected.
+* A trailing module whose rear interface goes unused keeps it as an
+  ``exit_door``, i.e. occupants evacuate through the open rear of the train.
+  The run warns about it; put a module with ``rear: null`` last instead.
+* ``_stitch_walkway_mesh`` assumes the walkway is a simple strip: many verts
+  along the near edge, exactly two on the far edge. It raises rather than
+  guessing if that does not hold.
 """
 
 from __future__ import annotations
@@ -71,10 +93,14 @@ logger = logging.getLogger(__name__)
 CONFIG_DIR = Path(__file__).resolve().parent / "config"
 DEFAULT_MODULES_YAML = CONFIG_DIR / "train_modules.yaml"
 
-#: Sections whose contents must be byte-identical across modules; a mismatch
-#: means the modules came from different authoring sessions and silently
-#: merging them would change simulation semantics.
-MUST_MATCH = ("[version]", "[floors]", "[functions]", "[distributions]",
+#: Sections whose contents must agree across every module that has them; a
+#: mismatch means the modules came from different authoring sessions and
+#: silently merging them would change simulation semantics.
+#:
+#: [floors] is deliberately NOT here: the walkway module declares only
+#: "Floor 0,0 m" while wagons declare two floors, so floors are merged as a
+#: union (see _union_named_rows).
+MUST_MATCH = ("[version]", "[functions]", "[distributions]",
               "[component-restrictions]", "[attractor-filters]")
 
 #: Lookup tables merged as an ordered union, with per-module index remapping.
@@ -271,38 +297,102 @@ def _merge_lookups(modules: Iterable[WagonModule]) -> tuple[
 
 
 def _check_must_match(modules: list[WagonModule]) -> None:
-    base = modules[0]
+    """Every module that HAS one of these sections must agree on its content.
+
+    A module may legitimately omit a section: the walkway module carries no
+    [profiles], [functions] or [distributions] because it holds no occupants,
+    and only one floor. Absence therefore contributes nothing; only two
+    non-empty and differing versions are an error, because that would mean the
+    modules came from different setups and merging them would change
+    simulation semantics.
+    """
     for section in MUST_MATCH:
-        want = [" ".join(l.split()) for l in base.model.raw.get(section, [])
-                if l.strip()]
-        for mod in modules[1:]:
-            got = [" ".join(l.split()) for l in mod.model.raw.get(section, [])
-                   if l.strip()]
-            if got != want:
+        seen: dict[tuple[str, ...], str] = {}
+        for mod in modules:
+            rows = tuple(" ".join(l.split())
+                         for l in mod.model.raw.get(section, []) if l.strip())
+            if not rows:
+                logger.debug("%s: module %r omits the section", section, mod.kind)
+                continue
+            if rows in seen:
+                continue
+            if seen:
+                other_rows, other_kind = next(iter(seen.items()))
                 raise AssemblyError(
                     f"Section {section} differs between modules "
-                    f"{base.kind!r} and {mod.kind!r}. These modules were not "
-                    "exported from the same setup; merging them would change "
-                    "simulation semantics.\n"
-                    f"  {base.kind}: {want}\n  {mod.kind}: {got}"
+                    f"{other_kind!r} and {mod.kind!r}. These were not exported "
+                    "from the same setup; merging them would change simulation "
+                    f"semantics.\n  {other_kind}: {list(other_rows)}\n"
+                    f"  {mod.kind}: {list(rows)}"
                 )
-    logger.info("sections identical across modules: %s", ", ".join(MUST_MATCH))
+            seen[rows] = mod.kind
+    logger.info("sections consistent across modules: %s", ", ".join(MUST_MATCH))
+
+
+def _union_named_rows(modules: list[WagonModule], section: str,
+                      pattern: re.Pattern) -> list[str]:
+    """Union rows of a name-keyed section, first occurrence wins.
+
+    Used for [floors] and [composites]: the walkway module declares only
+    "Floor 0,0 m" while wagons declare two floors, so the merged model needs
+    the union rather than either one.
+    """
+    rows: list[str] = []
+    names: set[str] = set()
+    for mod in modules:
+        for line in mod.model.raw.get(section, []):
+            if not line.strip():
+                continue
+            match = pattern.match(line.strip())
+            key = match.group(1) if match else line.strip()
+            if key not in names:
+                names.add(key)
+                rows.append(line.strip())
+    return rows
+
+
+def load_walkway(spec: dict) -> WagonModule:
+    """Load the walkway module.
+
+    It is NOT a wagon in series: it runs alongside the consist at z = 0.5 and
+    its own y band, and it carries no PRECHOD interfaces. It is attached by
+    re-pointing each wagon's boarding door at its room, so it has no front or
+    rear.
+    """
+    path = Path(spec["path"])
+    if not path.is_absolute():
+        path = Path(__file__).resolve().parents[1] / path
+    if not path.is_file():
+        raise AssemblyError(f"Walkway module: file not found: {path}")
+    model = PathfinderModel.from_file(path)
+    lo, hi = model.x_extent()
+    logger.info(
+        "walkway    L=%8.3f m  x=[%9.3f, %9.3f]  rooms=%d verts=%d",
+        hi - lo, lo, hi,
+        len({t.room for t in model.navmesh}), len(model.verts),
+    )
+    return WagonModule(kind="walkway", path=path, model=model,
+                       front=None, rear=None)
 
 
 def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
-             token: str = "PRECHOD", tol: float = 1e-2) -> PathfinderModel:
+             token: str = "PRECHOD", tol: float = 1e-2,
+             walkway_spec: dict | None = None) -> PathfinderModel:
     """Compose a consist and return the merged model."""
     if not consist:
         raise AssemblyError("Empty consist.")
 
-    modules = [load_module(kind, catalogue[kind], token, tol)
-               for kind in consist]
     for kind in consist:
         if kind not in catalogue:
             raise AssemblyError(f"Unknown wagon type {kind!r}.")
+    modules = [load_module(kind, catalogue[kind], token, tol)
+               for kind in consist]
 
-    _check_must_match(modules)
-    merged_lookups, lookup_maps = _merge_lookups(modules)
+    walkway = load_walkway(walkway_spec) if walkway_spec else None
+    all_modules = modules + ([walkway] if walkway else [])
+
+    _check_must_match(all_modules)
+    merged_lookups, lookup_maps = _merge_lookups(all_modules)
 
     for i, (a, b) in enumerate(zip(modules, modules[1:])):
         if a.rear is None:
@@ -317,8 +407,10 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
             )
     if modules[-1].rear is not None:
         logger.warning(
-            "Last module %r exposes an unused rear interface %r; it stays a "
-            "stub door to the exterior.",
+            "Last module %r exposes an unused rear interface %r. It stays an "
+            "exit_door, so occupants WILL evacuate through the open rear end "
+            "of the train and the resulting RSET will be optimistic. Put a "
+            "module with rear: null last, or close that door.",
             modules[-1].kind, modules[-1].model.nodes[modules[-1].rear.node].name,
         )
 
@@ -439,18 +531,12 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
                 )
             )
 
-        # The seam aperture. Neither module carries an edge for its PRECHOD
-        # stub, so the opening only comes into existence here; without it the
-        # navmesh is stitched but Pathfinder sees no door between the wagons.
-        if idx > 0:
-            prev_iface = modules[idx - 1].rear
-            assert prev_iface is not None
-            seam_node = node_maps[idx - 1][prev_iface.node]
-            seam_v = sorted(absorbed.values(), key=lambda v: out.verts[v].y)
-            out.edges.append(
-                Edge(kind="door", door_node=seam_node,
-                     v1=seam_v[0], v2=seam_v[1])
-            )
+        # No seam edge is created here: the predecessor's rear PRECHOD already
+        # carries an "exit_door" edge on its rear-plane verts, which survives
+        # renumbering above. The successor's front PRECHOD edge is dropped
+        # with its node. What remains is to reclassify the surviving edge from
+        # exit_door to door, which _normalise_door_edge_kinds does once every
+        # connection is known.
 
         # Navmesh.
         for t in model.navmesh:
@@ -500,6 +586,19 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
             assert nxt.front is not None
             door.room_b = node_maps[following][nxt.front.room]
 
+    if walkway is not None:
+        _attach_walkway(out, walkway, walkway_spec or {}, len(modules),
+                        lookup_maps, tol)
+
+    out.raw["[floors]"] = [
+        f"{i}: {row.split(':', 1)[1].strip()}"
+        for i, row in enumerate(
+            _union_named_rows(all_modules, "[floors]",
+                              re.compile(r'^\d+:\s*"([^"]*)"'))
+        )
+    ]
+
+    _normalise_door_edge_kinds(out)
     _rebuild_behaviour(out, modules[0])
     _rebuild_param(out, name)
     _rebuild_hierarchy(out, modules[0])
@@ -516,6 +615,187 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
         len(out.navmesh),
     )
     return out
+
+
+def _attach_walkway(out: PathfinderModel, walkway: WagonModule, spec: dict,
+                    n_wagons: int, lookup_maps: dict, tol: float) -> None:
+    """Append the walkway and re-point every boarding door at its room.
+
+    The wagon modules' boarding doors ("..._up_..._door") hang on the
+    exterior: their [doors] row has ``-`` as the second room. Attaching the
+    walkway means filling that in. The doors, their edges and the ramps down
+    to z = 0.5 already exist in the wagon modules, so no geometry is
+    generated here -- only the room reference is completed.
+
+    The walkway is NOT shifted in x: its coordinates are absolute along the
+    tunnel and its length (and the position of EXIT1 within it) is a property
+    of the infrastructure, not of the consist.
+    """
+    model = walkway.model
+    room_name = spec.get("room", "LAVKA")
+    pattern = re.compile(spec.get("connect_doors", r"_up_.*door$"))
+
+    local_rooms = [i for i, n in enumerate(model.nodes) if n.name == room_name]
+    if len(local_rooms) != 1:
+        raise AssemblyError(
+            f"Walkway module must contain exactly one room named "
+            f"{room_name!r}, found {len(local_rooms)}."
+        )
+
+    # Append geometry with its own id space.
+    vmap = {}
+    for i, v in enumerate(model.verts):
+        vmap[i] = len(out.verts)
+        out.verts.append(Vert(v.x, v.y, v.z))
+
+    disp_map = lookup_maps["[nodedisp]"][n_wagons]   # walkway is last
+    nmap = {}
+    for i, n in enumerate(model.nodes):
+        nmap[i] = len(out.nodes)
+        out.nodes.append(
+            Node(name=n.name,
+                 disp=disp_map.get(n.disp, n.disp) if n.disp >= 0 else n.disp,
+                 f2=n.f2,
+                 hash=_stable_hash(0, n_wagons, i, n.name),
+                 path=n.path)
+        )
+    walkway_room = nmap[local_rooms[0]]
+
+    for d in model.doors:
+        out.doors.append(
+            Door(node=nmap[d.node], width=d.width,
+                 room_a=nmap[d.room_a] if d.room_a is not None else None,
+                 room_b=nmap[d.room_b] if d.room_b is not None else None,
+                 rest=list(d.rest))
+        )
+
+    edge_start, tri_start = len(out.edges), len(out.navmesh)
+    for e in model.edges:
+        out.edges.append(
+            Edge(kind=e.kind, v1=vmap[e.v1], v2=vmap[e.v2],
+                 door_node=nmap[e.door_node] if e.door_node is not None else None)
+        )
+    for t in model.navmesh:
+        out.navmesh.append(
+            Tri(room=nmap[t.room], state=t.state,
+                v1=vmap[t.v1], v2=vmap[t.v2], v3=vmap[t.v3])
+        )
+
+    # Complete the boarding doors in the doors table.
+    connected: list[Door] = []
+    for door in out.doors:
+        node_name = out.nodes[door.node].name
+        if not pattern.search(node_name):
+            continue
+        if door.room_a is None and door.room_b is None:
+            raise AssemblyError(f"Boarding door {node_name!r} has no room.")
+        if door.room_a is not None and door.room_b is not None:
+            continue                     # already connected
+        if door.room_b is None:
+            door.room_b = walkway_room
+        else:
+            door.room_a = walkway_room
+        connected.append(door)
+
+    if not connected:
+        raise AssemblyError(
+            f"No boarding door matched {pattern.pattern!r}; the walkway would "
+            "be unreachable. Door node names present: "
+            f"{sorted({n.name for n in out.nodes})}"
+        )
+
+    _stitch_walkway_mesh(out, walkway_room, edge_start, tri_start,
+                         connected, tol)
+
+    exits = [out.nodes[e.door_node].name for e in out.edges[edge_start:]
+             if e.kind == "exit_door" and e.door_node is not None]
+    logger.info("walkway attached: room %r, %d boarding doors connected, "
+                "exit(s): %s", room_name, len(connected), exits or "NONE")
+    if not exits:
+        logger.warning(
+            "Walkway carries no exit_door; occupants can leave the train but "
+            "not the tunnel."
+        )
+
+
+def _stitch_walkway_mesh(out: PathfinderModel, walkway_room: int,
+                         edge_start: int, tri_start: int,
+                         connected: list[Door], tol: float) -> None:
+    """Weave the boarding-door apertures into the walkway mesh.
+
+    Filling in the doors table is not enough. Pathfinder routes on the
+    navmesh, so an aperture only exists where the two rooms' triangles SHARE
+    its vertices. The walkway module is a bare rectangular strip whose long
+    edge has no vertices at the door positions, so without this the composed
+    model looks connected in the doors table while occupants cannot actually
+    step out of the train -- and a doors-table reachability check does not
+    notice.
+
+    The reference consist does exactly this: its walkway's long edge carries
+    the door aperture vertices in x order, each consecutive pair being either
+    an aperture or a wall, and the strip is fan-triangulated from the two far
+    corners.
+    """
+    wk_verts = sorted({v for t in out.navmesh[tri_start:]
+                       for v in (t.v1, t.v2, t.v3)})
+    ys = [out.verts[v].y for v in wk_verts]
+    y_near, y_far = min(ys), max(ys)
+
+    near = [v for v in wk_verts if abs(out.verts[v].y - y_near) < tol]
+    far = [v for v in wk_verts if abs(out.verts[v].y - y_far) < tol]
+    if len(far) != 2:
+        raise AssemblyError(
+            f"Walkway far edge has {len(far)} verts, expected 2. The mesh is "
+            "not the simple strip this stitching assumes."
+        )
+    far.sort(key=lambda v: out.verts[v].x)
+
+    # Aperture vert pairs: the walkway's own doors plus the boarding doors,
+    # whose verts belong to the WAGON meshes -- sharing them is the stitch.
+    door_nodes = {d.node for d in connected}
+    door_nodes |= {d.node for d in out.doors
+                   if walkway_room in (d.room_a, d.room_b)}
+    apertures: set[frozenset] = set()
+    aperture_verts: set[int] = set()
+    for e in out.edges:
+        if e.door_node in door_nodes:
+            apertures.add(frozenset((e.v1, e.v2)))
+            aperture_verts.update((e.v1, e.v2))
+
+    drift = [abs(out.verts[v].y - y_near) for v in aperture_verts]
+    if drift and max(drift) > tol:
+        raise AssemblyError(
+            f"A boarding-door aperture sits {max(drift)*1000:.1f} mm off the "
+            f"walkway edge, above tolerance {tol*1000:.1f} mm."
+        )
+
+    chain = sorted(set(near) | aperture_verts, key=lambda v: out.verts[v].x)
+
+    # Rebuild the near-edge walls: drop the strip's original plain boundary
+    # edges along it, keep everything else (side walls, far wall, apertures).
+    chain_set = set(chain)
+    kept = [e for e in out.edges[edge_start:]
+            if e.door_node is not None
+            or not ({e.v1, e.v2} <= chain_set)]
+    walls = []
+    for a, b in zip(chain, chain[1:]):
+        if frozenset((a, b)) not in apertures:
+            walls.append(Edge(kind="boundary", v1=a, v2=b))
+    out.edges[edge_start:] = kept + walls
+
+    # Fan-triangulate the strip over the new chain.
+    tris = [Tri(room=walkway_room, state="open", v1=far[0], v2=a, v3=b)
+            for a, b in zip(chain, chain[1:])]
+    tris.append(Tri(room=walkway_room, state="open",
+                    v1=far[0], v2=chain[-1], v3=far[1]))
+    out.navmesh[tri_start:] = tris
+
+    logger.info(
+        "walkway mesh stitched: %d verts on the near edge (%d of them door "
+        "apertures), %d walls, %d triangles, max drift %.1f mm",
+        len(chain), len(aperture_verts), len(walls), len(tris),
+        max(drift) * 1000 if drift else 0.0,
+    )
 
 
 def integrity_check(model: PathfinderModel, n_wagons: int) -> list[str]:
@@ -565,15 +845,17 @@ def integrity_check(model: PathfinderModel, n_wagons: int) -> list[str]:
             "hashem adresovana, duplikat ji rozbije"
         )
 
-    # Every wagon join must have produced exactly one aperture.
+    # Every wagon join must have produced exactly one INTERIOR aperture.
+    # An unused interface on the last wagon legitimately stays exit_door, so
+    # only kind == "door" counts as a join.
     seams = sum(
         1 for e in model.edges
-        if e.door_node is not None
+        if e.kind == "door" and e.door_node is not None
         and "PRECHOD" in model.nodes[e.door_node].name.upper()
     )
     if seams != n_wagons - 1:
         problems.append(
-            f"apertur rozhrani: {seams}, ocekavano {n_wagons - 1} "
+            f"vnitrnich apertur rozhrani: {seams}, ocekavano {n_wagons - 1} "
             f"({n_wagons} vozu)"
         )
 
@@ -595,7 +877,116 @@ def integrity_check(model: PathfinderModel, n_wagons: int) -> list[str]:
             problems.append(
                 f"{len(outside)} osob mimo rozsah soupravy x=[{lo:.3f},{hi:.3f}]"
             )
+
+    # Mesh-level stitching. A door row saying "room A <-> room B" is not an
+    # opening unless both rooms' triangles share the aperture's vertices;
+    # Pathfinder routes on the navmesh, not on the doors table. Checking only
+    # the doors table (below) misses this entirely -- it is how a walkway
+    # attached purely in the table passed as reachable while occupants could
+    # not step onto it.
+    rooms_at_vert: dict[int, set[int]] = {}
+    for t in model.navmesh:
+        for v in (t.v1, t.v2, t.v3):
+            rooms_at_vert.setdefault(v, set()).add(t.room)
+    door_rows = {d.node: d for d in model.doors}
+    for e in model.edges:
+        if e.door_node is None:
+            continue
+        door = door_rows.get(e.door_node)
+        if door is None or door.room_a is None or door.room_b is None:
+            continue
+        shared = rooms_at_vert.get(e.v1, set()) & rooms_at_vert.get(e.v2, set())
+        for room in (door.room_a, door.room_b):
+            if room not in shared:
+                problems.append(
+                    f"dvere {model.nodes[e.door_node].name!r} maji v [doors] "
+                    f"mistnost {model.nodes[room].name!r}, ale jeji navmesh "
+                    "nesdili verty apertury - otvor geometricky neexistuje"
+                )
+
+    # Room graph reachability: every room holding occupants must reach a room
+    # with an exit_door. A composed model that looks fine but traps occupants
+    # is the failure this catches.
+    exit_rooms = set()
+    for e in model.edges:
+        if e.kind == "exit_door" and e.door_node is not None:
+            for d in model.doors:
+                if d.node == e.door_node:
+                    exit_rooms.update(r for r in (d.room_a, d.room_b)
+                                      if r is not None)
+    if exit_rooms:
+        adj: dict[int, set[int]] = {}
+        for d in model.doors:
+            if d.room_a is not None and d.room_b is not None:
+                adj.setdefault(d.room_a, set()).add(d.room_b)
+                adj.setdefault(d.room_b, set()).add(d.room_a)
+        seen, stack = set(exit_rooms), list(exit_rooms)
+        while stack:
+            for nxt in adj.get(stack.pop(), ()):
+                if nxt not in seen:
+                    seen.add(nxt)
+                    stack.append(nxt)
+        occupied = set()
+        for occ in model.occupants:
+            x, y, _ = occ.loc
+            for t in model.navmesh:
+                xs = [model.verts[v].x for v in (t.v1, t.v2, t.v3)]
+                ys = [model.verts[v].y for v in (t.v1, t.v2, t.v3)]
+                if min(xs) - 1e-6 <= x <= max(xs) + 1e-6 and                    min(ys) - 1e-6 <= y <= max(ys) + 1e-6:
+                    occupied.add(t.room)
+                    break
+        trapped = sorted(occupied - seen)
+        if trapped:
+            problems.append(
+                "mistnosti s osobami bez cesty k exitu: "
+                + str([model.nodes[r].name for r in trapped])
+            )
     return problems
+
+
+def _normalise_door_edge_kinds(out: PathfinderModel) -> None:
+    """Reclassify every door edge from what it connects, not from its origin.
+
+    In a standalone module the wagon's open end, its boarding doors and its
+    track-side doors are all tagged ``exit_door`` -- correctly, because on its
+    own the wagon has nowhere else to send occupants. Once modules are
+    composed, an aperture that now joins TWO rooms is an interior door, while
+    one that still faces the exterior stays an exit.
+
+    The invariant is therefore: two rooms -> ``door``, one room ->
+    ``exit_door``. Checked against the hand-built consist, where exactly the
+    six track-side "_down" doors and EXIT1 remain exit_door, while the three
+    PRECHOD interfaces and the six boarding doors are plain doors.
+
+    Getting this wrong is not cosmetic: every aperture left as exit_door is a
+    place occupants can leave the model, so a composed consist would report a
+    far shorter evacuation than reality.
+    """
+    door_by_node = {d.node: d for d in out.doors}
+    changed = {"to_door": 0, "to_exit": 0}
+    for edge in out.edges:
+        if edge.door_node is None:
+            continue
+        door = door_by_node.get(edge.door_node)
+        if door is None:
+            logger.warning(
+                "Edge references door node %d (%r) with no [doors] row.",
+                edge.door_node, out.nodes[edge.door_node].name,
+            )
+            continue
+        interior = door.room_a is not None and door.room_b is not None
+        want = "door" if interior else "exit_door"
+        if edge.kind != want:
+            changed["to_door" if want == "door" else "to_exit"] += 1
+            edge.kind = want
+
+    exits = [out.nodes[e.door_node].name for e in out.edges
+             if e.kind == "exit_door" and e.door_node is not None]
+    logger.info(
+        "door edges normalised: %d exit_door->door, %d door->exit_door; "
+        "%d exit(s) remain: %s",
+        changed["to_door"], changed["to_exit"], len(exits), sorted(set(exits)),
+    )
 
 
 def _rebuild_behaviour(out: PathfinderModel, template: WagonModule) -> None:
@@ -852,6 +1243,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Seam snapping tolerance in metres.",
     )
     parser.add_argument(
+        "--walkway", default="lavka",
+        help="Walkway module from the catalogue's 'walkway' section, or "
+             "'none' to compose the train without an egress route.",
+    )
+    parser.add_argument(
         "--verify-against", type=Path, default=None,
         help="Compare the result to a known-good consist .txt.",
     )
@@ -877,10 +1273,25 @@ def main(argv: list[str] | None = None) -> int:
                      unknown, sorted(catalogue))
         return 1
 
+    walkways = cfg.get("walkway", {}) or {}
+    walkway_spec = None
+    if args.walkway and args.walkway.lower() != "none":
+        if args.walkway not in walkways:
+            logger.error("Unknown walkway %r. Available: %s",
+                         args.walkway, sorted(walkways) or "(none defined)")
+            return 1
+        walkway_spec = walkways[args.walkway]
+    else:
+        logger.warning(
+            "Composing without a walkway: the consist will have no route out "
+            "of the train."
+        )
+
     name = args.name or (args.output.stem if args.output else "consist")
     try:
         built = assemble(consist, catalogue, name=name, seed=args.seed,
-                         token=token, tol=args.tol)
+                         token=token, tol=args.tol,
+                         walkway_spec=walkway_spec)
     except AssemblyError as exc:
         logger.error("%s", exc)
         return 1

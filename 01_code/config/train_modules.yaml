@@ -81,3 +81,29 @@ modules:
 # ...a --consist celo,standard,standard,standard,gastro,oospo zacne
 # fungovat bez dalsich uprav.
 # ------------------------------------------------------------
+
+# ============================================================
+# Lavka - NENI seriovy vuz
+# ============================================================
+# Bezi PARALELNE vedle soupravy: z = 0,5 (vozy maji podlahu 1,5),
+# vlastni pas y = [1,068; 2,268], ktery zacina presne tam, kde vozy
+# konci (y_max ~ 1,068). Nema tedy zadne rozhrani PRECHOD.
+#
+# Pripojeni: vozy uz maji nastupni dvere ("..._up_..._door") vcetne
+# ramp z 1,5 na 0,5, ale visi na exterieru - v [doors] maji jako
+# druhou mistnost "-". Napojeni znamena jen doplnit odkaz na
+# mistnost LAVKA; zadna geometrie se negeneruje.
+#
+# Dvere "..._down..." zustavaji nezapojene zamerne - vedou na uroven
+# kolejiste a [events] je v tomto scenari zavira (close_door).
+#
+# Lavka se v x NEPOSOUVA. Jeji souradnice jsou absolutni podel tunelu
+# a jeji delka (800 m) i pozice EXIT1 uvnitr (x ~ 231, sirka 3,0 m)
+# jsou vlastnosti infrastruktury, ne soupravy. Vzdalenost k vychodu
+# je tim pádem feature DistToStation, ne konstanta odvozena z delky
+# vlaku.
+walkway:
+  lavka:
+    path: 02_model/ICE3neo/ICE3neo_lavka/ICE3neo_lavka.txt
+    room: LAVKA
+    connect_doors: '_up_.*door$'
