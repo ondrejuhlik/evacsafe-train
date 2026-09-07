@@ -2,7 +2,7 @@
 # paths.yaml - lokalni cesty k datum (mimo git, viz .gitignore sekce 3)
 #
 # TODO(user): potvrdit, kam Pathfinder uklada vystupy pro soupravy
-#   (lokalni disk vs. sitovy disk). Do te doby platí cesty relativni
+#   (lokalni disk vs. sitovy disk). Do te doby plati cesty relativni
 #   ke korenu repozitare.
 # ============================================================
 
@@ -27,11 +27,36 @@ results: 04_results
 scratch: 99_scratch
 
 # Pathfinder instalace - potreba pro 01_Simulace.py (davkove spousteni).
-# TODO(user): doplnit skutecnou cestu k pathfinder.exe / results CLI.
+# Overeno na tomto stroji: Pathfinder 2026.2.0715.
 pathfinder:
-  exe: null
-  results_exe: null
-  template_pfd: null                   # sablona geometrie soupravy
+  root: "C:/Program Files/Pathfinder 2026"
+
+  # GUI - pro rucni kontrolu modelu.
+  exe: "C:/Program Files/Pathfinder 2026/pathfinder.exe"
+
+  # HEADLESS SOLVER - tohle pouziva 01_Simulace.py pro davkove behy.
+  # testsim.bat je jen obalka nad:
+  #   PathfinderConsole.exe -W-MainClass=inferno/TestSim <soubor.txt>
+  # Bere na vstup .txt, tedy presne format, ktery generuje
+  # train_assembly.py. Bezi bez UI a po dokonceni skonci.
+  console_exe: "C:/Program Files/Pathfinder 2026/PathfinderConsole.exe"
+  console_mainclass: "inferno/TestSim"
+
+  # Prohlizec a jeho konzolova varianta (post-processing).
+  results_exe: "C:/Program Files/Pathfinder 2026/PathfinderResults.exe"
+  results_console_exe: "C:/Program Files/Pathfinder 2026/PathfinderResultsConsole.exe"
+
+  # Vystupy vznikaji v PRACOVNI SLOZCE vstupniho .txt, jmena podle
+  # [param] out_*. Davkove spousteni proto musi kazdy run pustit ve
+  # vlastnim adresari, jinak si runy prepisou vystupy.
+  #
+  # Referencni beh: 3 vozy, 167 osob -> 14,7 s wall-clock,
+  # RSET 709,0 s. Ke skalovani na tisice runu.
+
+  # Sablona geometrie se uz nebere jako jeden .pfd - soupravu sklada
+  # train_assembly.py z modulu v 02_model/ICE3neo (viz
+  # config/train_modules.yaml).
+  template_pfd: null
 
 # Podklady zakaznika (Sprava zeleznic). TVRDE PRAVIDLO (CONTEXT.md 5.1):
 # vstupuji POUZE do held-out validace a konfigurace pilotu, NIKDY do treninku.
