@@ -106,6 +106,11 @@ MUST_MATCH = ("[version]", "[functions]", "[distributions]",
 #: Lookup tables merged as an ordered union, with per-module index remapping.
 MERGED_LOOKUPS = ("[nodedisp]", "[occshapes]", "[profiles]")
 
+#: TSI SRT (EU 1303/2014) caps how far anyone may have to walk in a tunnel
+#: to reach a safe area. Applied to BOTH the exit spacing and the distance to
+#: the first exit, since both add to that walk.
+TSI_MAX_EXIT_DISTANCE = 500.0
+
 #: [events] actions and the token position holding a NODE id.
 EVENT_NODE_POS = {"close_door": 2, "change_door_dir": 4}
 
@@ -641,22 +646,31 @@ class WalkwayParams:
     by the wagon modules and is never moved. ``width`` therefore grows the
     walkway AWAY from the train.
 
-    The walkway has a FIXED length. What varies is the exits: the nearest one
-    sits ``dist_nearest_exit`` metres ahead of the leading wagon's nose and
-    the rest follow at ``exit_step``, marching further away until they run off
-    the end of the walkway. Their COUNT is therefore derived, not set -- push
-    the nearest exit further out and fewer of the rest fit.
+    The walkway runs BOTH WAYS from the train with fixed extents, so
+    occupants can turn either direction: ``length_ahead`` in front of the
+    nose and ``length_behind`` past the rear.
+
+    Exits are anchored on distance, symmetrically: the nearest one in each
+    direction sits ``dist_nearest_exit`` from that end of the train, and the
+    rest follow at ``exit_step`` marching away until they run off the
+    walkway. Their COUNT is therefore derived, not set.
 
     Anchoring on the distance rather than on an arbitrary origin is deliberate:
     only the nearest exit is ever used (measured -- with exits at 22, 522 and
     1022 m, all 167 occupants took the first and the other two saw zero flow),
     so that distance is the parameter that actually drives evacuation and the
     one DistToStation has to carry.
+
+    No exit is ever placed within the train's own span. That keeps
+    dist_nearest_exit honest in both directions -- a regular grid phased
+    across the train would drop an exit alongside it and the "nearest"
+    distance would silently be zero.
     """
 
-    length: float = 1000.0
+    length_ahead: float = 1000.0
+    length_behind: float = 1000.0
     width: float = 1.20
-    dist_nearest_exit: float = 100.0
+    dist_nearest_exit: float = 500.0
     exit_step: float = 500.0
     exit_width: float = 3.0
     max_exits: int | None = None
@@ -687,11 +701,30 @@ class WalkwayParams:
                 f"exit_step ({self.exit_step}) must exceed exit_width "
                 f"({self.exit_width}), otherwise consecutive exits overlap."
             )
-        if self.length <= 0:
-            raise AssemblyError(f"length must be > 0, got {self.length}")
+        for field in ("length_ahead", "length_behind"):
+            if getattr(self, field) <= 0:
+                raise AssemblyError(
+                    f"{field} must be > 0, got {getattr(self, field)}"
+                )
         if self.dist_nearest_exit < 0:
             raise AssemblyError(
                 f"dist_nearest_exit must be >= 0, got {self.dist_nearest_exit}"
+            )
+
+        # TSI SRT (EU 1303/2014) caps the distance from any point in a tunnel
+        # to a safe area. Both the spacing and the distance to the first exit
+        # feed that walk, so both are held to the limit rather than only the
+        # spacing: a 500 m step with the nearest exit 900 m away would still
+        # leave a 900 m walk.
+        if self.exit_step > TSI_MAX_EXIT_DISTANCE:
+            raise AssemblyError(
+                f"exit_step {self.exit_step:.1f} m exceeds the "
+                f"{TSI_MAX_EXIT_DISTANCE:.0f} m limit (TSI SRT, EU 1303/2014)."
+            )
+        if self.dist_nearest_exit > TSI_MAX_EXIT_DISTANCE:
+            raise AssemblyError(
+                f"dist_nearest_exit {self.dist_nearest_exit:.1f} m exceeds the "
+                f"{TSI_MAX_EXIT_DISTANCE:.0f} m limit (TSI SRT, EU 1303/2014)."
             )
         if self.exit_side not in ("auto", "far", "near"):
             raise AssemblyError(
@@ -729,52 +762,68 @@ def _template_exit_side(model: PathfinderModel, exit_node: int,
 
 def walkway_extent(params: WalkwayParams, train_lo: float,
                    train_hi: float) -> tuple[float, float]:
-    """Fixed-length walkway, positioned with the train at its rear end.
+    """Walkway spanning both ways from the train, with fixed extents.
 
-    The strip ends ``margin`` behind the train and runs ``length`` metres
-    forward, so the whole length is available ahead of the nose -- which is
-    where the exits go. Length is a property of the modelled tunnel section,
-    not something that grows with the exit spacing.
+    It reaches ``length_ahead`` past the nose and ``length_behind`` past the
+    rear, so evacuation can go either direction rather than being forced
+    forward. Both are properties of the modelled tunnel section, not
+    something that grows with exit spacing.
     """
-    hi = train_hi + params.margin
-    lo = hi - params.length
-    if lo > train_lo - params.margin:
-        raise AssemblyError(
-            f"Walkway length {params.length:.1f} m is too short for a "
-            f"{train_hi - train_lo:.1f} m consist plus 2 x {params.margin:.1f} "
-            f"m margin. Increase length."
-        )
-    return lo, hi
+    return train_lo - params.length_ahead, train_hi + params.length_behind
 
 
-def _exit_positions(params: WalkwayParams, train_lo: float,
-                    walkway_lo: float) -> list[float]:
-    """Start x of every exit aperture, nearest to the train first.
+def _exit_positions(params: WalkwayParams, train_lo: float, train_hi: float,
+                    walkway_lo: float, walkway_hi: float
+                    ) -> tuple[list[float], list[float]]:
+    """Exit aperture start positions, ahead of the nose and behind the rear.
 
-    The nearest exit's near edge is exactly ``dist_nearest_exit`` ahead of the
-    nose; the rest step further away by ``exit_step`` and stop when one would
-    hang off the end of the walkway. So the count falls out of the geometry:
-    a more distant nearest exit leaves room for fewer of the others.
+    Symmetric by design: in each direction the nearest exit is exactly
+    ``dist_nearest_exit`` from that end of the train, and the rest step
+    further away by ``exit_step`` until one would hang off the walkway. The
+    count therefore falls out of the geometry in each direction separately.
 
-    Exits are never placed behind the nose, which is what keeps
-    dist_nearest_exit honest -- otherwise a small step would drop an exit
-    beside the train and the "nearest" distance would silently be zero.
+    Nothing is placed within the train's span, which is what keeps
+    dist_nearest_exit honest: a regular grid phased across the train would
+    drop an exit alongside it and the real nearest distance would be zero.
+
+    Returns ``(ahead, behind)`` -- both sorted ascending in x.
     """
-    first_end = train_lo - params.dist_nearest_exit
-    positions = []
-    end = first_end
-    while end - params.exit_width >= walkway_lo + params.margin:
-        positions.append(end - params.exit_width)
+    ahead: list[float] = []
+    end = train_lo - params.dist_nearest_exit
+    while end - params.exit_width >= walkway_lo:
+        ahead.append(end - params.exit_width)
         end -= params.exit_step
-        if params.max_exits is not None and len(positions) >= params.max_exits:
+        if params.max_exits is not None and len(ahead) >= params.max_exits:
             break
-    if not positions:
+
+    behind: list[float] = []
+    start = train_hi + params.dist_nearest_exit
+    while start + params.exit_width <= walkway_hi:
+        behind.append(start)
+        start += params.exit_step
+        if params.max_exits is not None and len(behind) >= params.max_exits:
+            break
+
+    if not ahead and not behind:
         raise AssemblyError(
-            f"No exit fits: the nearest would end at x={first_end:.1f} and the "
-            f"walkway starts at x={walkway_lo:.1f} (plus {params.margin:.1f} m "
-            f"margin). Increase length or reduce dist_nearest_exit."
+            f"No exit fits in either direction: the nearest ahead would end at "
+            f"x={train_lo - params.dist_nearest_exit:.1f} and the nearest "
+            f"behind would start at "
+            f"x={train_hi + params.dist_nearest_exit:.1f}, while the walkway "
+            f"spans [{walkway_lo:.1f}, {walkway_hi:.1f}]. Increase "
+            f"length_ahead / length_behind or reduce dist_nearest_exit."
         )
-    return sorted(positions)
+    for label, group, budget in (("ahead", ahead, params.length_ahead),
+                                 ("behind", behind, params.length_behind)):
+        if not group:
+            logger.warning(
+                "No exit fits %s the train: dist_nearest_exit %.1f m plus "
+                "the %.2f m aperture does not fit in length_%s = %.1f m, so "
+                "evacuation cannot go that way.",
+                label, params.dist_nearest_exit, params.exit_width, label,
+                budget,
+            )
+    return sorted(ahead), sorted(behind)
 
 
 def _attach_walkway(out: PathfinderModel, walkway: WagonModule, spec: dict,
@@ -877,8 +926,12 @@ def _attach_walkway(out: PathfinderModel, walkway: WagonModule, spec: dict,
 
     # ---- exits ------------------------------------------------------------
     lo, hi = walkway_extent(params, train_lo, train_hi)
-    exit_starts = _exit_positions(params, train_lo, lo)
-    exits = [(x, x + params.exit_width) for x in exit_starts]
+    ahead_starts, behind_starts = _exit_positions(
+        params, train_lo, train_hi, lo, hi
+    )
+    exits = [(x, x + params.exit_width)
+             for x in sorted(ahead_starts + behind_starts)]
+    n_ahead, n_behind = len(ahead_starts), len(behind_starts)
 
     if params.exit_side == "near":
         for (ex1, ex2) in exits:
@@ -950,17 +1003,17 @@ def _attach_walkway(out: PathfinderModel, walkway: WagonModule, spec: dict,
         out.navmesh.append(Tri(room=walkway_room, state="open",
                                v1=near_v[a], v2=far_v[b], v3=far_v[a]))
 
-    nearest = min(train_lo - e2 for _, e2 in exits)
     logger.info(
-        "walkway generated: x=[%.1f, %.1f], length %.1f m (fixed), width "
-        "%.2f m (y %.4f -> %.4f), %d boarding doors",
-        lo, hi, hi - lo, params.width, near_y, far_y, len(boarding),
+        "walkway generated: x=[%.1f, %.1f] = %.1f m ahead + %.1f m train + "
+        "%.1f m behind, width %.2f m (y %.4f -> %.4f), %d boarding doors",
+        lo, hi, params.length_ahead, train_hi - train_lo,
+        params.length_behind, params.width, near_y, far_y, len(boarding),
     )
     logger.info(
-        "  exits: %d x %.2f m on the %s edge, step %.1f m; nearest ends "
-        "%.1f m ahead of the nose at x=%.1f (requested %.1f m)",
+        "  exits: %d x %.2f m on the %s edge, step %.1f m (TSI limit %.0f m); "
+        "%d ahead of the nose, %d behind the rear",
         len(exits), params.exit_width, params.exit_side, params.exit_step,
-        nearest, train_lo, params.dist_nearest_exit,
+        TSI_MAX_EXIT_DISTANCE, n_ahead, n_behind,
     )
     logger.info(
         "  exit apertures x: %s",
@@ -968,11 +1021,26 @@ def _attach_walkway(out: PathfinderModel, walkway: WagonModule, spec: dict,
     )
     logger.info("  %d verts per edge, %d triangles",
                 len(chain_x), 2 * (len(chain_x) - 1))
-    if abs(nearest - params.dist_nearest_exit) > 1e-6:
-        raise AssemblyError(
-            f"Nearest exit ended {nearest:.3f} m from the nose but "
-            f"{params.dist_nearest_exit:.3f} m was requested."
-        )
+
+    # The point of anchoring on distance is that the distance is exact, so
+    # check it rather than trusting the arithmetic -- in BOTH directions,
+    # since occupants may turn either way.
+    if n_ahead:
+        got = train_lo - max(e2 for _, e2 in exits if e2 <= train_lo)
+        if abs(got - params.dist_nearest_exit) > 1e-6:
+            raise AssemblyError(
+                f"Nearest exit ahead ended {got:.3f} m from the nose but "
+                f"{params.dist_nearest_exit:.3f} m was requested."
+            )
+        logger.info("  nearest ahead:  %.3f m from the nose", got)
+    if n_behind:
+        got = min(e1 for e1, _ in exits if e1 >= train_hi) - train_hi
+        if abs(got - params.dist_nearest_exit) > 1e-6:
+            raise AssemblyError(
+                f"Nearest exit behind started {got:.3f} m from the rear but "
+                f"{params.dist_nearest_exit:.3f} m was requested."
+            )
+        logger.info("  nearest behind: %.3f m from the rear", got)
 
 
 def integrity_check(model: PathfinderModel, n_wagons: int) -> list[str]:
@@ -1592,8 +1660,13 @@ def build_parser() -> argparse.ArgumentParser:
              "edge is fixed by the wagons' boarding doors.",
     )
     parser.add_argument(
-        "--walkway-length", type=float, default=None,
-        help="Fixed walkway length [m]; the train sits at its rear end.",
+        "--walkway-length-ahead", type=float, default=None,
+        help="Walkway extent ahead of the nose [m].",
+    )
+    parser.add_argument(
+        "--walkway-length-behind", type=float, default=None,
+        help="Walkway extent behind the rear [m], so evacuation can also go "
+             "the other way.",
     )
     parser.add_argument(
         "--dist-nearest-exit", type=float, default=None,
@@ -1666,7 +1739,8 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         for field, value in (
             ("width", args.walkway_width),
-            ("length", args.walkway_length),
+            ("length_ahead", args.walkway_length_ahead),
+            ("length_behind", args.walkway_length_behind),
             ("dist_nearest_exit", args.dist_nearest_exit),
             ("exit_step", args.exit_step),
             ("exit_width", args.exit_width),

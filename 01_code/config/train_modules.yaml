@@ -118,18 +118,21 @@ walkway:
     # zahazuje.
     geometry:
 
-      # FIXNI delka pasu. Vlastnost modelovaneho useku tunelu, nikoli
-      # neco, co roste s rozestupem exitu. Pas konci 'margin' za zadi
-      # soupravy a bezi tuto delku dopredu, takze cela delka je k
-      # dispozici pred nosem - tam, kam patri exity.
-      length: 2000.0
+      # DELKA PASU OBEMA SMERY od soupravy. Lavka pokracuje i za zad
+      # vlaku, aby evakuace mohla jit i opacnym smerem - jinak by
+      # osoby v zadnich vozech byly nuceny projit celou soupravou
+      # dopredu.
+      length_ahead: 1000.0
+      length_behind: 1000.0
 
       # Sirka pasu MERENA OD VLAKU. Blizsi hrana (y = 1,0678) je dana
       # nastupnimi dvermi vozu a nikdy se nehybe; meni se poloha
       # vzdalenejsi hrany. Modul ma 1,200 m.
       width: 1.20
 
-      # VZDALENOST K NEJBLIZSIMU EXITU od nosu celniho vozu.
+      # VZDALENOST K NEJBLIZSIMU EXITU, symetricky: v kazdem smeru je
+      # nejblizsi exit prave takto daleko od prislusneho konce
+      # soupravy (od nosu dopredu, od zadi dozadu).
       #
       # Tohle je ten parametr, ktery skutecne ridi evakuaci. Merenim se
       # ukazalo, ze se pouzije VZDY jen nejblizsi exit: pri exitech ve
@@ -137,19 +140,25 @@ walkway:
       # nulovy prutok. Proto se kotvi prave tato vzdalenost a ne nejaky
       # umely pocatek - je to hodnota, kterou musi nest feature
       # DistToStation.
-      dist_nearest_exit: 100.0
+      #
+      # STROP 500 m dle TSI SRT (EU 1303/2014). Prekroceni je chyba.
+      dist_nearest_exit: 500.0
 
-      # Rozestup dalsich exitu. Ty jdou od vlaku SMEREM PRYC a skonci,
-      # az by prvni z nich prepadl pres konec pasu.
+      # Rozestup dalsich exitu. Ty jdou od vlaku SMEREM PRYC v obou
+      # smerech a skonci, az by prvni z nich prepadl pres konec pasu.
+      #
+      # STROP 500 m dle TSI SRT. Kontroluji se OBA parametry, ne jen
+      # krok: krok 500 m s nejblizsim exitem 900 m daleko by porad
+      # znamenal 900 m chuze.
       exit_step: 500.0
 
       # Sirka apertury jednoho exitu. Modul ma 3,0 m.
       exit_width: 3.0
 
-      # POCET EXITU SE NEZADAVA - vyplyva z delky pasu, vzdalenosti k
-      # nejblizsimu exitu a kroku. Cim dal je nejblizsi exit, tim mensi
-      # zbytek pasu zbyva a tim mene dalsich se vejde.
-      # max_exits je nepovinny strop; null = zapln pas.
+      # POCET EXITU SE NEZADAVA - vyplyva z delky pasu v danem smeru,
+      # vzdalenosti k nejblizsimu exitu a kroku, a pocita se pro kazdy
+      # smer zvlast. max_exits je nepovinny strop NA SMER; null = zapln
+      # pas.
       max_exits: null
 
       # Na ktere hrane pasu exity lezi.
@@ -167,5 +176,5 @@ walkway:
       # (y = 2,2678), takze 'auto' vyjde na 'far'.
       exit_side: auto
 
-      # Volny pas za zadi soupravy a pred prvnim exitem na druhem konci.
+      # Volny pas mezi soupravou a zacatkem generovane geometrie.
       margin: 20.0
