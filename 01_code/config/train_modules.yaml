@@ -1,0 +1,83 @@
+# ============================================================
+# train_modules.yaml - katalog vagonovych modulu pro train_assembly.py
+#
+# Kazdy modul deklaruje, ktery uzel je jeho PREDNI a ktery ZADNI
+# rozhrani. Deklarace je nutna, protoze uzel PRECHOD v modulu NEMA
+# zadnou geometrii - nema souradnice ani hranu v [edges] - takze
+# predni a zadni rozhrani od sebe ze souboru nijak neodlisis.
+#
+# ------------------------------------------------------------
+# PROC JE SOUCASNE POJMENOVANI PROBLEM
+# ------------------------------------------------------------
+# Dnesni jmena kóduji SOUSEDA, ne pozici:
+#
+#   standard.front = "PRECHOD_ICE3neo_2trida_celo"
+#   standard.rear  = "PRECHOD_ICE3neo_2trida_standard"
+#   gastro.front   = "PRECHOD_ICE3neo_2trida_standard"
+#   gastro.rear    = "ICE3neo_2trida_gastro_PRECHOD"   <- pripona, ne prefix
+#
+# Dusledek: modul lze pripojit jen za jednoho konkretniho predchudce
+# a dva vozy stejneho typu za sebou nejdou vubec (zadni rozhrani
+# prvniho se jmenuje jinak nez predni rozhrani druheho).
+#
+# ------------------------------------------------------------
+# DOPORUCENE PREJMENOVANI
+# ------------------------------------------------------------
+# V Pathfinderu prejmenovat dvere rozhrani na POZICNI nazvy a
+# re-exportovat .txt:
+#
+#   predni  -> PRECHOD_PRED
+#   zadni   -> PRECHOD_ZAD
+#
+# Pak lze v tomto souboru u vsech modulu uvest tytez dva nazvy a
+# soupravu skladat v libovolnem poradi vcetne opakovanych vozu.
+#
+# POZOR: samotne univerzalni "PRECHOD" na obou koncich NESTACI.
+# Pri dvou stejne pojmenovanych uzlech v jednom modulu nelze
+# rozhodnout, ktery je predni - uzel nema souradnice, podle kterych
+# by to slo urcit. Musi jit o dve ODLISNE jmena.
+# ============================================================
+
+# Podretezec, kterym se rozhraní hledaji (prefix i pripona).
+interface_token: PRECHOD
+
+modules:
+
+  celo:
+    path: 02_model/ICE3neo/ICE3neo_celo/ICE3neo_celo.txt
+    front: null                                        # ciheln vozu, nelze pripojit
+    rear: PRECHOD_ICE3neo_2trida_celo
+    note: >
+      Celni vuz. Predni rovina (x = -22,745) je celo s kabinou, ne
+      rozhrani; ma sice take dva verty, ale nejde o aperturu.
+
+  standard:
+    path: 02_model/ICE3neo/ICE3neo_standard/ICE3neo_standard.txt
+    front: PRECHOD_ICE3neo_2trida_celo
+    rear: PRECHOD_ICE3neo_2trida_standard
+
+  gastro:
+    path: 02_model/ICE3neo/ICE3neo_gastro/ICE3neo_gastro.txt
+    front: PRECHOD_ICE3neo_2trida_standard
+    rear: ICE3neo_2trida_gastro_PRECHOD
+
+  oospo:
+    path: 02_model/ICE3neo/ICE3neo_oospo/ICE3neo_oospo.txt
+    front: ICE3neo_2trida_gastro_PRECHOD
+    rear: null
+    note: >
+      Vuz pro osoby se snizenou pohyblivosti. Nese navic occshape
+      "Default Wheelchair" a druhy profil OOSPO - proto se tabulky
+      [occshapes] a [profiles] pri skladani sjednocuji.
+
+# ------------------------------------------------------------
+# Po prejmenovani bude cely blok vypadat takto:
+#
+#   celo:      {path: ..., front: null,          rear: PRECHOD_ZAD}
+#   standard:  {path: ..., front: PRECHOD_PRED,  rear: PRECHOD_ZAD}
+#   gastro:    {path: ..., front: PRECHOD_PRED,  rear: PRECHOD_ZAD}
+#   oospo:     {path: ..., front: PRECHOD_PRED,  rear: PRECHOD_ZAD}
+#
+# ...a --consist celo,standard,standard,standard,gastro,oospo zacne
+# fungovat bez dalsich uprav.
+# ------------------------------------------------------------
