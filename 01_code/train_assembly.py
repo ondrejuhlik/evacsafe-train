@@ -652,11 +652,39 @@ def _attach_walkway(out: PathfinderModel, walkway: WagonModule, spec: dict,
             f"{room_name!r}, found {len(local_rooms)}."
         )
 
-    # Append geometry with its own id space.
+    # A boarding-door aperture vert can sit exactly on a vert the walkway
+    # already has: the standard wagon's left door opens at x = 0.677925 and
+    # the walkway module happens to carry its own vert there. Appending both
+    # puts two coincident verts in the near-edge chain, which collapses one
+    # quad to zero width and yields degenerate triangles. Absorb the
+    # walkway's copy into the wagon's, the same way a seam is welded -- the
+    # wagon's vert is the one that stitches the two meshes.
+    boarding_verts: dict[tuple, int] = {}
+    for e in out.edges:
+        if e.door_node is None:
+            continue
+        if not pattern.search(out.nodes[e.door_node].name):
+            continue
+        for v in (e.v1, e.v2):
+            p = out.verts[v]
+            boarding_verts[(round(p.x, 3), round(p.y, 3), round(p.z, 3))] = v
+
     vmap = {}
+    absorbed_here = 0
     for i, v in enumerate(model.verts):
+        key = (round(v.x, 3), round(v.y, 3), round(v.z, 3))
+        existing = boarding_verts.get(key)
+        if existing is not None:
+            vmap[i] = existing
+            absorbed_here += 1
+            continue
         vmap[i] = len(out.verts)
         out.verts.append(Vert(v.x, v.y, v.z))
+    if absorbed_here:
+        logger.info(
+            "walkway: %d vert(s) coincided with a boarding-door aperture and "
+            "were absorbed into it", absorbed_here,
+        )
 
     disp_map = lookup_maps["[nodedisp]"][n_wagons]   # walkway is last
     nmap = {}
@@ -910,6 +938,51 @@ def integrity_check(model: PathfinderModel, n_wagons: int) -> list[str]:
     if orphans:
         problems.append(f"{len(orphans)} verts neodkazovanych z hran ani navmesh")
 
+    # Unambiguous mesh defects. These are the only mesh properties worth
+    # failing on: whether a mesh ROUTES well is not decidable from geometry
+    # alone (the hand-built consist routes acceptably despite two 800 m fans),
+    # so quality is reported by mesh_report and judged visually or by an
+    # actual run -- see tools/validate_consist.py.
+    seen_tris: dict[frozenset, int] = {}
+    edge_use: dict[tuple[int, frozenset], int] = {}
+    for i, t in enumerate(model.navmesh):
+        vs = (t.v1, t.v2, t.v3)
+        if len(set(vs)) < 3:
+            problems.append(
+                f"[navmesh] {i}: degenerovany trojuhelnik, opakovany vert {vs}"
+            )
+            continue
+        a, b, c = (model.verts[v] for v in vs)
+        # 3D area. A projected 2D area would flag the ramps' vertical faces,
+        # of which the hand-built consist has fourteen perfectly good ones:
+        # a ramp wall spans z from 0.5 to 1.5 at constant y, so its XY
+        # projection is a line.
+        ux, uy, uz = b.x - a.x, b.y - a.y, b.z - a.z
+        vx, vy, vz = c.x - a.x, c.y - a.y, c.z - a.z
+        cross = (uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
+        area2 = sum(k * k for k in cross) ** 0.5
+        if area2 < 1e-9:
+            problems.append(
+                f"[navmesh] {i}: nulova plocha ve 3D (verty {vs} v mistnosti "
+                f"{model.nodes[t.room].name!r})"
+            )
+        key = frozenset(vs)
+        if key in seen_tris:
+            problems.append(
+                f"[navmesh] {i}: duplikat trojuhelniku {seen_tris[key]}"
+            )
+        else:
+            seen_tris[key] = i
+        for pair in ((t.v1, t.v2), (t.v2, t.v3), (t.v3, t.v1)):
+            k = (t.room, frozenset(pair))
+            edge_use[k] = edge_use.get(k, 0) + 1
+    for (room, pair), count in edge_use.items():
+        if count > 2:
+            problems.append(
+                f"[navmesh] mistnost {model.nodes[room].name!r}: hrana "
+                f"{sorted(pair)} sdilena {count} trojuhelniky (non-manifold)"
+            )
+
     # Occupants must land inside the composed footprint.
     if model.occupants:
         lo, hi = model.x_extent()
@@ -983,6 +1056,80 @@ def integrity_check(model: PathfinderModel, n_wagons: int) -> list[str]:
                 + str([model.nodes[r].name for r in trapped])
             )
     return problems
+
+
+def mesh_report(model: PathfinderModel, top: int = 6) -> list[str]:
+    """Per-room navmesh quality statistics, for eyeballing before a run.
+
+    Deliberately informational, not pass/fail. The bug that made occupants
+    weave along the walkway was a fan triangulation whose centre sat behind
+    the direction of travel -- and the hand-built consist contains two such
+    fans and still routes acceptably, so no static threshold separates good
+    from bad here. What these numbers do is make the shape of a room's mesh
+    visible, so a suspicious room can be opened in the GUI:
+
+    * fan_share -- largest fraction of a room's triangles meeting at ONE
+      vertex. 1.00 means a pure fan; a strip or grid sits far lower.
+    * portal_max -- longest edge shared by two triangles of the room, i.e.
+      the longest gate a route may have to aim through. Long portals are
+      where steering has the most freedom to wander.
+    * aspect_max -- longest edge divided by the triangle's shortest altitude.
+      Slivers score high.
+    """
+    from collections import Counter
+
+    rooms: dict[int, list[Tri]] = {}
+    for t in model.navmesh:
+        rooms.setdefault(t.room, []).append(t)
+
+    rows = []
+    for room, tris in rooms.items():
+        incident = Counter()
+        edge_use: dict[frozenset, int] = {}
+        aspect_max = 0.0
+        for t in tris:
+            vs = (t.v1, t.v2, t.v3)
+            incident.update(vs)
+            for pair in ((t.v1, t.v2), (t.v2, t.v3), (t.v3, t.v1)):
+                k = frozenset(pair)
+                edge_use[k] = edge_use.get(k, 0) + 1
+            a, b, c = (model.verts[v] for v in vs)
+            sides = [
+                ((b.x - a.x) ** 2 + (b.y - a.y) ** 2) ** 0.5,
+                ((c.x - b.x) ** 2 + (c.y - b.y) ** 2) ** 0.5,
+                ((a.x - c.x) ** 2 + (a.y - c.y) ** 2) ** 0.5,
+            ]
+            area = abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) / 2
+            longest = max(sides)
+            if area > 1e-12:
+                # shortest altitude = 2*area / longest side
+                aspect_max = max(aspect_max, longest ** 2 / (2 * area))
+
+        portal_max = 0.0
+        for pair, count in edge_use.items():
+            if count >= 2:
+                u, v = tuple(pair)
+                pu, pv = model.verts[u], model.verts[v]
+                portal_max = max(
+                    portal_max,
+                    ((pu.x - pv.x) ** 2 + (pu.y - pv.y) ** 2) ** 0.5,
+                )
+
+        share = incident.most_common(1)[0][1] / len(tris) if tris else 0.0
+        rows.append((model.nodes[room].name, len(tris), share, portal_max,
+                     aspect_max))
+
+    rows.sort(key=lambda r: (-r[2], -r[3]))
+    lines = [
+        f"{'mistnost':44s} {'tri':>5s} {'fan_share':>10s} "
+        f"{'portal_max':>11s} {'aspect_max':>11s}"
+    ]
+    for name, n, share, portal, aspect in rows[:top]:
+        lines.append(f"{name:44s} {n:5d} {share:10.2f} {portal:9.1f} m "
+                     f"{aspect:11.0f}")
+    if len(rows) > top:
+        lines.append(f"... a dalsich {len(rows) - top} mistnosti")
+    return lines
 
 
 def _renumber_node_f2(out: PathfinderModel) -> None:
@@ -1369,6 +1516,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     exit_code = 0
+    logger.info("kvalita navmesh (informativni, ne pass/fail):")
+    for line in mesh_report(built):
+        logger.info("  %s", line)
+
     problems = integrity_check(built, len(consist))
     if problems:
         logger.error("Integritni kontrola NEPROSLA:")
