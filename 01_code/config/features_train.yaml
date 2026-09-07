@@ -200,10 +200,15 @@ egress_target:
     range: [50.0, 500.0]
     source: "TSI SRT (EU 1303/2014) - max. vzdalenost do bezpecneho prostoru"
     note: >
-      Rozestup nouzovych vychodu podel tunelu. Horni hranice je tentyz
-      normativni strop jako u DistToStation a plati na oba parametry -
-      krok 500 m s nejblizsim exitem 900 m daleko by porad znamenal
-      900 m chuze.
+      Krok mrize nouzovych vychodu podel tunelu. Exity lezi na
+      pravidelne mrizi po cele delce lavky; kde v ni souprava stoji,
+      urcuje ExitPhaseRatio.
+      Pri pravidelne mrizi je nejhorsi chuze k exitu polovina kroku,
+      takze strop 500 m na kroku je proti TSI konzervativni.
+      POZOR na drivejsi navrh: kdyz se nejblizsi exit kotvil symetricky
+      na zadanou vzdalenost, byl tento parametr strukturalne MRTVY -
+      scenar 2006 vygeneroval 32 exitu a provoz pouzil dva. Vliv ma az
+      ve spojeni s fazovanou mrizi.
   - name: HeightWalkwayToTOR
     unit: "m"
     kind: scenario_param
@@ -228,18 +233,45 @@ egress_target:
       Vyskovy rozdil podlaha -> cilova plocha. Pro train_exterior_only
       az ~1,25 m (seskok), pro direct_to_station ~0,5 m, pro
       adjacent_wagon 0. Vstup do EgressStepTime.
+  - name: ExitPhaseRatio
+    unit: "-"
+    kind: scenario_param
+    range: [0.0, 0.999]
+    source: "poloha soupravy v mrizi pricnych propojek; bez normy"
+    note: >
+      Kde souprava stoji v mrizi nouzovych vychodu, jako podil kroku.
+      Jedna apertura lezi ExitPhaseRatio * ExitStep pred nosem.
+      Toto je vzorkovaci knoflik; do modelu patri az odvozene
+      DistExitAhead / DistExitBehind, ktere z nej a z ExitStep plynou.
+      Fazovani (misto symetrickeho kotveni na zadanou vzdalenost) je
+      jediny zpusob, jak ExitStep neni mrtvy parametr - viz jeho note.
+  - name: DistExitAhead
+    unit: "m"
+    kind: derived
+    formula: "ExitPhaseRatio * ExitStep"
+    note: >
+      Vzdalenost od nosu celniho vozu k nejblizsi aperture PRED nim.
+  - name: DistExitBehind
+    unit: "m"
+    kind: derived
+    formula: "ExitStep - ((LenTrain + DistExitAhead) mod ExitStep)"
+    note: >
+      Vzdalenost od zadi k nejblizsi aperture ZA soupravou. Lisi se od
+      DistExitAhead, protoze mriz je fazovana a souprava ma delku - to
+      je zdroj asymetrie mezi predni a zadni casti vlaku.
   - name: DistToStation
     unit: "m"
-    kind: scenario_param
-    range: [0.0, 500.0]
-    source: "TSI SRT (EU 1303/2014) - max. vzdalenost do bezpecneho prostoru"
+    kind: derived
+    formula: "min(DistExitAhead, DistExitBehind), nebo 0 lezi-li apertura vedle soupravy"
     note: >
-      Podelna vzdalenost po lavce k nejblizsimu vychodu. Horni hranice je
-      normativni strop 500 m, ne volba - train_assembly.py ji vynucuje
-      konstantou TSI_MAX_EXIT_DISTANCE a prekroceni je chyba.
-      Realizuje se parametrem walkway.geometry.dist_nearest_exit; merenim
-      potvrzeno, ze se pouzije VZDY jen nejblizsi exit, takze prave tato
-      vzdalenost ridi evakuaci.
+      Vzdalenost k nejblizsimu vychodu. ODVOZENA, ne zadavana: pri
+      fazovane mrizi vyplyva z ExitStep a ExitPhaseRatio. Merenim
+      potvrzeno, ze se pouzije jen nejblizsi vychod v kazdem smeru
+      (scenar s 32 exity pouzil dva), takze prave tato hodnota ridi
+      evakuaci a musi byt v datasetu.
+      Pri kroku mensim, nez je delka soupravy, muze apertura padnout
+      vedle vlaku a hodnota je pak nulova - fyzikalne spravne, vlak
+      muze stat u pricne propojky.
   - name: WidthStationExit
     unit: "m"
     kind: scenario_param

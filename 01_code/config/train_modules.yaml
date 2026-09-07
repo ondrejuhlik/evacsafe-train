@@ -130,27 +130,32 @@ walkway:
       # vzdalenejsi hrany. Modul ma 1,200 m.
       width: 1.20
 
-      # VZDALENOST K NEJBLIZSIMU EXITU, symetricky: v kazdem smeru je
-      # nejblizsi exit prave takto daleko od prislusneho konce
-      # soupravy (od nosu dopredu, od zadi dozadu).
+      # KROK MRIZE nouzovych vychodu. Exity lezi na pravidelne mrizi
+      # po cele delce lavky, jako pricne propojky ve skutecnem tunelu.
       #
-      # Tohle je ten parametr, ktery skutecne ridi evakuaci. Merenim se
-      # ukazalo, ze se pouzije VZDY jen nejblizsi exit: pri exitech ve
-      # 22, 522 a 1022 m proslo prvnim vsech 167 osob a zbyle dva mely
-      # nulovy prutok. Proto se kotvi prave tato vzdalenost a ne nejaky
-      # umely pocatek - je to hodnota, kterou musi nest feature
-      # DistToStation.
-      #
-      # STROP 500 m dle TSI SRT (EU 1303/2014). Prekroceni je chyba.
-      dist_nearest_exit: 500.0
-
-      # Rozestup dalsich exitu. Ty jdou od vlaku SMEREM PRYC v obou
-      # smerech a skonci, az by prvni z nich prepadl pres konec pasu.
-      #
-      # STROP 500 m dle TSI SRT. Kontroluji se OBA parametry, ne jen
-      # krok: krok 500 m s nejblizsim exitem 900 m daleko by porad
-      # znamenal 900 m chuze.
+      # STROP 500 m dle TSI SRT (EU 1303/2014). Pri pravidelne mrizi je
+      # nejhorsi chuze k exitu polovina kroku, takze strop na kroku je
+      # konzervativni - zamerne, protoze uzivatel ho zadal takto.
       exit_step: 500.0
+
+      # FAZE: kde v te mrizi souprava stoji, jako podil kroku v [0, 1).
+      # Jedna apertura lezi prave exit_phase_ratio x exit_step pred
+      # nosem.
+      #
+      # Proc faze a ne prima vzdalenost: predchozi verze kotvila
+      # nejblizsi exit symetricky na zadanou vzdalenost v kazdem smeru,
+      # cimz byl exit_step strukturalne MRTVY - jeden scenar vygeneroval
+      # 32 exitu a provoz pouzil presne dva, protoze ty dva nejblizsi
+      # byly vzdy v zadane vzdalenosti bez ohledu na krok. S fazovanou
+      # mrizi se vzdalenost dopredu a dozadu LISI a krok na vysledek
+      # skutecne pusobi.
+      #
+      # Dusledkem je, ze apertura muze padnout vedle soupravy. To je
+      # fyzikalne spravne (vlak muze stat u pricne propojky) a znamena,
+      # ze nejblizsi vzdalenost muze byt skoro nulova. Realizovane
+      # vzdalenosti se loguji a patri do datasetu jako DistExitAhead /
+      # DistExitBehind / DistToStation.
+      exit_phase_ratio: 0.5
 
       # Sirka apertury jednoho exitu. Modul ma 3,0 m.
       exit_width: 3.0

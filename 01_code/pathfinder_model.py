@@ -170,6 +170,11 @@ class PathfinderModel:
         self.occupants: list[Occupant] = []
         self.events: list[list[str]] = []
         self.source: Path | None = None
+        #: Filled by train_assembly when a walkway is generated: the realised
+        #: distances from the train to the nearest exit ahead / behind. They
+        #: are dataset features, not geometry, so they ride along rather than
+        #: being re-derived from the file.
+        self.exit_distances: dict[str, float] = {}
 
     # -- reading ----------------------------------------------------------
 

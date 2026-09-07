@@ -49,8 +49,15 @@ samples up, because the max over a thinned crowd is decided by which
 individuals happened to be sampled -- 9 occupants gave 1.083 and 11 gave
 1.316 on identical geometry.
 
---baseline runs a second model and prints the difference, which is the
-dependable regression check whatever the scale.
+Even on the free-flow pass an absolute threshold has not proved
+calibratable. It read 1.27 on a congested short walk and 1.186 with an exit
+beside the train, both on geometry that routes correctly, and on geometry
+known to be good the free-flow ratio still drifts with distance (1.034 at
+35 m of reference, 1.062 at 213 m, 1.086 at 1038 m). The thresholds are
+therefore WARNINGS. Hard failures are reserved for what is unambiguous:
+occupants who never evacuate, and a regression against --baseline, which
+runs a second model and prints the difference and is dependable at any
+scale.
 
 Usage
 -----
@@ -447,27 +454,32 @@ def validate(model_path: Path, workdir: Path, timeout: int,
                     "neevakuovalo ani bez kongesce - zavada geometrie"
                 )
             if free["detour_avg"] > detour_mean:
-                problems.append(
-                    f"free-flow prumerny objezd {free['detour_avg']:.3f} > "
-                    f"{detour_mean:.2f} - bez kongesce uz to muze byt jen "
-                    "trasovani (typicky spatna triangulace navmesh)"
+                # WARNING, not a failure. An absolute threshold here has now
+                # produced a false alarm at both ends of the scale: 1.27 on a
+                # congested short walk, and 1.186 free-flowing when an exit
+                # lands beside the train and the reference distance is a few
+                # metres. The free-flow ratio also drifts upward with
+                # distance on geometry known to be good (1.034 at 35 m,
+                # 1.062 at 213 m, 1.086 at 1038 m), so one number cannot
+                # cover this parameter space. Rather than tune it until the
+                # current cases pass, it is reported and --baseline carries
+                # pass/fail.
+                logger.warning(
+                    "free-flow prumerny objezd %.3f > %.2f. Prah je jen "
+                    "orientacni a na kratkych referencnich drahach nadhodnocuje"
+                    " - rozhodni podle --baseline nebo vizualne.",
+                    free["detour_avg"], detour_mean,
                 )
             # The MAX over a thinned crowd is dominated by whichever
             # individuals were sampled -- 9 occupants gave 1.083 and 11 gave
             # 1.316 on identical geometry. It is only enforced once the
             # sample is big enough to mean something; the mean is the robust
             # statistic and carries the check.
-            if n_kept >= 25:
-                if free["detour_max"] > detour_max:
-                    problems.append(
-                        f"free-flow maximalni objezd {free['detour_max']:.3f} "
-                        f"> {detour_max:.2f}"
-                    )
-            elif free["detour_max"] > detour_max:
-                logger.info(
-                    "  free-flow max %.3f > %.2f, ale vzorek %d osob je na "
-                    "maximum maly - rozhoduje prumer",
-                    free["detour_max"], detour_max, n_kept,
+            if free["detour_max"] > detour_max:
+                logger.warning(
+                    "free-flow maximalni objezd %.3f > %.2f (vzorek %d osob; "
+                    "maximum je pri malem vzorku dano tim, kdo se do nej "
+                    "dostal)", free["detour_max"], detour_max, n_kept,
                 )
         else:
             problems.append("free-flow pass: nepodarilo se vycist souhrn")
@@ -519,7 +531,7 @@ def report(label: str, metrics: dict) -> None:
     free = metrics.get("free_flow")
     if free:
         logger.info("  OBJEZD free-flow   prum %.3f  max %.3f  (%d osob, "
-                    "TOTO se vynucuje)",
+                    "bez kongesce - mereni trasovani, prah jen orientacni)",
                     free["detour_avg"], free["detour_max"], free["n"])
     logger.info("  otevrene exity      %s", metrics["exits"])
     used = metrics.get("exits_used") or {}

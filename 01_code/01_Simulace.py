@@ -12,9 +12,13 @@ Sampled here
 ------------
 WidthWalkway       walkway width, growing away from the train
 WidthStationExit   width of each emergency exit aperture
-DistToStation      distance to the NEAREST exit, in each direction
-ExitStep           spacing of the exits beyond that
+ExitStep           spacing of the regular grid of exits along the tunnel
+ExitPhaseRatio     where the train stops within that grid, as a fraction
 CountWagons        consist length, and which wagon types make it up
+
+DistExitAhead, DistExitBehind and DistToStation are NOT sampled -- they are
+derived from the step and the phase and recorded per scenario in the
+manifest, because those are the distances the model has to learn from.
 
 The first two vary the pair that decides which bottleneck binds: a wide exit
 on a narrow walkway is never the constraint, and vice versa. That interaction
@@ -62,8 +66,8 @@ SCRIPT = "01_Simulace.py"
 WALKWAY_VARS = {
     "WidthWalkway": "width",
     "WidthStationExit": "exit_width",
-    "DistToStation": "dist_nearest_exit",
     "ExitStep": "exit_step",
+    "ExitPhaseRatio": "exit_phase_ratio",
 }
 
 
@@ -203,12 +207,24 @@ def main(argv=None) -> int:
             (target.parent / f"{scenario}_views.json").write_text(
                 "[]", encoding="utf-8"
             )
-            rows.append({**row, "status": "ok", "model": str(target)})
-            logger.info("scenar %d: %s, lavka %.2f m, exit %.2f m, "
-                        "dist %.0f m, krok %.0f m -> %s",
-                        scenario, "+".join(consist), drawn["WidthWalkway"],
-                        drawn["WidthStationExit"], drawn["DistToStation"],
-                        drawn["ExitStep"], target.name)
+            d = model.exit_distances
+            rows.append({
+                **row,
+                "DistExitAhead": round(d.get("ahead", float("nan")), 3),
+                "DistExitBehind": round(d.get("behind", float("nan")), 3),
+                "DistToStation": round(d.get("nearest", float("nan")), 3),
+                "ExitsAlongsideTrain": int(d.get("alongside", 0)),
+                "status": "ok",
+                "model": str(target),
+            })
+            logger.info(
+                "scenar %d: %s, lavka %.2f m, exit %.2f m, krok %.0f m, "
+                "faze %.2f -> vpred %.0f m / vzad %.0f m -> %s",
+                scenario, "+".join(consist), drawn["WidthWalkway"],
+                drawn["WidthStationExit"], drawn["ExitStep"],
+                drawn["ExitPhaseRatio"], d.get("ahead", float("nan")),
+                d.get("behind", float("nan")), target.name,
+            )
         except AssemblyError as exc:
             failures += 1
             rows.append({**row, "status": f"FAILED: {exc}", "model": ""})
@@ -216,8 +232,13 @@ def main(argv=None) -> int:
 
     manifest = out_dir / "scenarios.csv"
     manifest.parent.mkdir(parents=True, exist_ok=True)
+    fields: list[str] = []
+    for row in rows:
+        for key in row:
+            if key not in fields:
+                fields.append(key)
     with manifest.open("w", encoding="utf-8", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=list(rows[0]) if rows else [])
+        writer = csv.DictWriter(fh, fieldnames=fields, restval="")
         writer.writeheader()
         writer.writerows(rows)
     logger.info("manifest: %s (%d scenaru, %d selhalo)",
