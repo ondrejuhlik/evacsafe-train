@@ -47,8 +47,12 @@ geometry_rolling_stock:
   - name: CountWagons
     unit: "-"
     kind: scenario_param
-    range: [1, 8]
-    source: "TSI LOC+PAS; provozni delky souprav"
+    range: [1, 16]
+    source: >
+      Horni hranice z limitu delky interoperabilni vysokorychlostni
+      soupravy 400 m (TSI INF - delky nastupist a vlaku). Pri ~25 m na
+      vuz to je 16 vozu: celo 22,7 + 14 x ~24,7 + oospo 24,8 = ~393 m.
+      TODO overit 400 m proti textu TSI INF.
     note: >
       ZAMERNE NENI CountCars. V tunelovem datasetu znamena CountCars
       pocet osobnich automobilu - kolize nazvu mezi repozitari by byla
@@ -197,8 +201,35 @@ egress_target:
   - name: ExitStep
     unit: "m"
     kind: scenario_param
-    range: [50.0, 500.0]
-    source: "TSI SRT (EU 1303/2014) - max. vzdalenost do bezpecneho prostoru"
+    range: [35.0, 500.0]
+    sampling: log_uniform
+    source: >
+      Horni hranice: TSI SRT (EU 1303/2014) - max. vzdalenost do bezpecneho
+      prostoru. TODO overit, zda norma udava rozestup 1000 m (z ceho vyplyva
+      chuze max 500 m) - pak je strop 500 m na KROKU dvojnasobne
+      konzervativni.
+      Dolni hranice 35 m je MERENA, ne normativni: pod ni pridavani exitu
+      RSET uz nezmensuje (viz note).
+    sampling_note: >
+      log_uniform, protoze odezva RSET je silne nelinearni. Merena odezva
+      (16 vozu / 391,7 m, 1155 osob, lavka 1,20 m, faze 0,5, JEDEN run na
+      bod):
+        krok  exitu  pouzito   RSET
+          10    239       21   270,7 s
+          20    120       15   226,1 s
+          35     68        9   225,3 s   <- saturace zdola
+          50     48        6   296,4 s
+         100     24        3   408,1 s
+         200     12        2   537,4 s
+         400      5        2   539,7 s   <- saturace shora
+      Informativni pasmo je 35-200 m; tam krok rozhoduje o polovine RSET
+      (537 -> 296 s). Nad 200 m je parametr inertni, protoze se pouzivaji
+      vzdy jen 2 exity a vazajicim hrdlem je propustnost lavky, ne
+      vzdalenost. Uniformni vzorkovani by 54 % scenaru utratilo nad 250 m,
+      kde nic nemeni; log_uniform da 74 % pod 250 m.
+      POZOR: jeden run na bod. Tunelovy projekt pouzival 30 runu na scenar
+      s Ronchi konvergenci (1 % mean / 10 % std), takze rozdil 226,1 vs
+      225,3 s je pod rozlisenim a i 10 vs 20 m chce zopakovat.
     note: >
       Krok mrize nouzovych vychodu podel tunelu. Exity lezi na
       pravidelne mrizi po cele delce lavky; kde v ni souprava stoji,

@@ -71,9 +71,20 @@ WALKWAY_VARS = {
 }
 
 
-def feature_ranges(names) -> dict[str, tuple[float, float]]:
-    """Ranges for the given features, from the central validation module."""
+def feature_ranges(names) -> dict[str, tuple[float, float, str]]:
+    """Range and sampling distribution per feature, from features_train.yaml.
+
+    The distribution belongs next to the range and its justification, not in
+    this script: ExitStep is declared log_uniform because its measured RSET
+    response is strongly non-linear, and uniform sampling would spend over
+    half the scenarios above 250 m where the parameter changes nothing.
+    """
     import data_validation as dv
+
+    spec_by_name = {}
+    for group in dv._FEATURE_GROUPS:
+        for item in dv.FEATURE_SPEC[group]:
+            spec_by_name[item["name"]] = item
 
     out = {}
     for name in names:
@@ -83,8 +94,25 @@ def feature_ranges(names) -> dict[str, tuple[float, float]]:
                 f"Feature {name!r} has no range in features_train.yaml, so it "
                 "cannot be sampled. Add one with a normative source."
             )
-        out[name] = bounds
+        dist = (spec_by_name.get(name) or {}).get("sampling", "uniform")
+        if dist not in ("uniform", "log_uniform"):
+            raise AssemblyError(
+                f"Feature {name!r} declares sampling {dist!r}; known: "
+                "uniform, log_uniform."
+            )
+        if dist == "log_uniform" and bounds[0] <= 0:
+            raise AssemblyError(
+                f"Feature {name!r} is log_uniform but its range starts at "
+                f"{bounds[0]}; a log scale needs a positive lower bound."
+            )
+        out[name] = (bounds[0], bounds[1], dist)
     return out
+
+
+def draw(rng: np.random.Generator, lo: float, hi: float, dist: str) -> float:
+    if dist == "log_uniform":
+        return float(np.exp(rng.uniform(np.log(lo), np.log(hi))))
+    return float(rng.uniform(lo, hi))
 
 
 def sample_consist(rng: np.random.Generator, catalogue: dict,
@@ -129,7 +157,11 @@ def build_parser():
                         help="Where to write the models; default is "
                              "03_data/00_raw/scenarios (git-ignored).")
     parser.add_argument("--min-wagons", type=int, default=3)
-    parser.add_argument("--max-wagons", type=int, default=8)
+    parser.add_argument(
+        "--max-wagons", type=int, default=16,
+        help="16 vozu = ~392 m, tedy limit delky interoperabilni "
+             "vysokorychlostni soupravy 400 m (TSI INF).",
+    )
     return parser
 
 
@@ -162,9 +194,9 @@ def main(argv=None) -> int:
     except AssemblyError as exc:
         logger.error("%s", exc)
         return 1
-    for name, (lo, hi) in ranges.items():
-        logger.info("  %-18s [%g, %g]  -> WalkwayParams.%s",
-                    name, lo, hi, WALKWAY_VARS[name])
+    for name, (lo, hi, dist) in ranges.items():
+        logger.info("  %-18s [%g, %g] %-11s -> WalkwayParams.%s",
+                    name, lo, hi, dist, WALKWAY_VARS[name])
 
     base_params = WalkwayParams.from_spec(walkway_spec)
     rows: list[dict] = []
@@ -172,8 +204,8 @@ def main(argv=None) -> int:
 
     for i in range(args.n_scenarios):
         scenario = 2000 + i
-        drawn = {name: float(param_rng.uniform(lo, hi))
-                 for name, (lo, hi) in ranges.items()}
+        drawn = {name: draw(param_rng, lo, hi, dist)
+                 for name, (lo, hi, dist) in ranges.items()}
         consist = sample_consist(consist_rng, catalogue,
                                  args.min_wagons, args.max_wagons)
 
