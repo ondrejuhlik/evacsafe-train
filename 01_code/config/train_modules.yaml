@@ -118,27 +118,39 @@ walkway:
     # zahazuje.
     geometry:
 
+      # FIXNI delka pasu. Vlastnost modelovaneho useku tunelu, nikoli
+      # neco, co roste s rozestupem exitu. Pas konci 'margin' za zadi
+      # soupravy a bezi tuto delku dopredu, takze cela delka je k
+      # dispozici pred nosem - tam, kam patri exity.
+      length: 2000.0
+
       # Sirka pasu MERENA OD VLAKU. Blizsi hrana (y = 1,0678) je dana
       # nastupnimi dvermi vozu a nikdy se nehybe; meni se poloha
       # vzdalenejsi hrany. Modul ma 1,200 m.
       width: 1.20
 
-      # POCATEK EXITU: prvni exit zacina tuto vzdalenost PRED nosem
-      # celniho vozu. Pattern exitu je tim vlastnosti tunelu s
-      # definovanym pocatkem, ne funkci delky soupravy - proto je
-      # vzdalenost vozu k nejblizsimu exitu reprodukovatelna mezi
-      # soupravami, coz potrebuje feature DistToStation.
-      exit_first_offset: 1000.0
+      # VZDALENOST K NEJBLIZSIMU EXITU od nosu celniho vozu.
+      #
+      # Tohle je ten parametr, ktery skutecne ridi evakuaci. Merenim se
+      # ukazalo, ze se pouzije VZDY jen nejblizsi exit: pri exitech ve
+      # 22, 522 a 1022 m proslo prvnim vsech 167 osob a zbyle dva mely
+      # nulovy prutok. Proto se kotvi prave tato vzdalenost a ne nejaky
+      # umely pocatek - je to hodnota, kterou musi nest feature
+      # DistToStation.
+      dist_nearest_exit: 100.0
 
-      # Rozestup dalsich exitu.
+      # Rozestup dalsich exitu. Ty jdou od vlaku SMEREM PRYC a skonci,
+      # az by prvni z nich prepadl pres konec pasu.
       exit_step: 500.0
 
       # Sirka apertury jednoho exitu. Modul ma 3,0 m.
       exit_width: 3.0
 
-      # Pocet exitu. null = generuj, dokud jeden nelezi za zadi
-      # soupravy, tedy pokryj soupravu libovolne delky.
-      exit_count: null
+      # POCET EXITU SE NEZADAVA - vyplyva z delky pasu, vzdalenosti k
+      # nejblizsimu exitu a kroku. Cim dal je nejblizsi exit, tim mensi
+      # zbytek pasu zbyva a tim mene dalsich se vejde.
+      # max_exits je nepovinny strop; null = zapln pas.
+      max_exits: null
 
       # Na ktere hrane pasu exity lezi.
       #   auto - PREVEZMI ze modulu lavky. Strana je modelarske
@@ -155,5 +167,5 @@ walkway:
       # (y = 2,2678), takze 'auto' vyjde na 'far'.
       exit_side: auto
 
-      # Kolik pasu pridat za nejvzdalenejsi prvek na obou koncich.
+      # Volny pas za zadi soupravy a pred prvnim exitem na druhem konci.
       margin: 20.0

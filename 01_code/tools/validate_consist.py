@@ -27,18 +27,30 @@ and cheap. Measured on the 4-wagon ICE3neo consist, whose occupants walk
 
 Hence the default thresholds of 1.15 and 1.30.
 
-The ratio is SCALE-DEPENDENT, though, so those thresholds do not generalise
-on their own. Queueing at a door makes occupants mill about and the travel
-distance counts that: over a 230 m walk it is a few per cent, over a 40 m
-walk it dominates. A parametric walkway with an exit beside the nose measured
-1.27 while routing perfectly -- every occupant used the nearest exit, nobody
-walked the wrong way, no track-side door was touched. Enforcing 1.15 there
-would have been a false alarm.
+On the full run, though, that ratio mixes routing with CONGESTION, and the
+mix depends on scale. A dense crowd shuffles, and the travel distance counts
+every shuffle: over a 230 m walk that is a few per cent, over a 40 m walk it
+dominates. Two measurements make the point, both on geometry that routes
+correctly:
 
-The thresholds are therefore applied only above --detour-min-reference
-(default 100 m of mean reference distance); below it the numbers are reported
-and left to judgement. For short walks the dependable check is --baseline:
-run the same consist composed two ways and compare directly.
+    exit beside the nose, 167 occupants     detour avg 1.27
+    1 km walk, 1.2 m walkway, 167 occupants detour avg 1.394
+    the SAME 1 km geometry, 9 occupants     detour avg 1.022
+
+So the thresholds are judged on an extra FREE-FLOW pass: the same model with
+the occupant list thinned to --free-flow people (default 10), where an
+inflated ratio can only come from the route. The full run still supplies
+RSET, exit usage and door flows, and its detour is reported for information
+only. --free-flow 0 falls back to judging the full run above
+--detour-min-reference.
+
+The free-flow MEAN carries the check. Its max is enforced only from 25
+samples up, because the max over a thinned crowd is decided by which
+individuals happened to be sampled -- 9 occupants gave 1.083 and 11 gave
+1.316 on identical geometry.
+
+--baseline runs a second model and prints the difference, which is the
+dependable regression check whatever the scale.
 
 Usage
 -----
@@ -99,12 +111,31 @@ def pathfinder_console() -> tuple[Path, str]:
     return Path(exe), mainclass
 
 
-def run_simulation(model_path: Path, workdir: Path, timeout: int) -> Path:
-    """Copy the model into its own directory and run the solver there."""
+def run_simulation(model_path: Path, workdir: Path, timeout: int,
+                   max_time: float | None = None) -> Path:
+    """Copy the model into its own directory and run the solver there.
+
+    ``max_time`` patches [param] in the COPY only, so the model on disk is
+    left alone. Useful because the modules ship max_time = 3600 s, which
+    truncates any scenario with a long walk: 167 occupants covering 1 km on a
+    1.2 m walkway take 5458 s, and at 3600 s a hundred of them are still
+    walking while RSET reports 3600 as if it were a result.
+    """
     exe, mainclass = pathfinder_console()
     workdir.mkdir(parents=True, exist_ok=True)
     local = workdir / model_path.name
     shutil.copy2(model_path, local)
+
+    if max_time is not None:
+        text = local.read_text(encoding="utf-8", errors="replace")
+        patched, n = re.subn(r"(?m)^(max_time\s+)\S+$",
+                             lambda m: f"{m.group(1)}{max_time}", text)
+        if n != 1:
+            raise ValidationError(
+                f"Expected exactly one max_time line in [param], found {n}."
+            )
+        local.write_text(patched, encoding="utf-8", newline="\n")
+        logger.info("max_time patched to %.0f s for this run", max_time)
 
     # [param] names a views file; the modules ship one, so provide it.
     views = workdir / f"{model_path.stem}_views.json"
@@ -124,6 +155,41 @@ def run_simulation(model_path: Path, workdir: Path, timeout: int) -> Path:
             f"Solver exited with {result.returncode}; see {log}"
         )
     return log
+
+
+def thin_occupants(model_path: Path, target: int, out_path: Path,
+                   max_time: float) -> int:
+    """Write a copy of the model keeping only ~``target`` occupants.
+
+    Separating routing quality from congestion is the whole point. With 167
+    occupants on a 1 km, 1.2 m walkway the detour ratio reads 1.394 -- not
+    because anything is wrong, but because a dense crowd shuffles. The same
+    geometry with 9 occupants reads 1.022. So the detour thresholds are
+    applied to a free-flowing crowd, where an inflated ratio can only mean
+    the route itself is bad, while the full run supplies RSET and flows.
+
+    max_time is raised at the same time: a thinned run walks the same
+    distance, and a truncated one would report nothing useful.
+    """
+    model = PathfinderModel.from_file(model_path)
+    total = len(model.occupants)
+    if total == 0:
+        raise ValidationError("Model has no occupants.")
+    step = max(1, total // max(1, target))
+    kept = model.occupants[::step]
+    for i, occ in enumerate(kept):
+        occ.data["id"] = i
+    model.occupants = kept
+
+    params = list(model.raw.get("[param]", []))
+    for i, line in enumerate(params):
+        parts = line.split()
+        if parts and parts[0] == "max_time":
+            params[i] = f"max_time     {max_time}"
+    model.raw["[param]"] = params
+
+    model.to_file(out_path)
+    return len(kept)
 
 
 def parse_summary(log_text: str) -> dict:
@@ -149,8 +215,19 @@ def parse_summary(log_text: str) -> dict:
     m = re.search(r"Total Occupants:\s*(\d+)", log_text)
     out["occupants"] = int(m.group(1)) if m else None
 
+    m = re.search(r"Did not Complete:\s*(\d+)", log_text)
+    if m:
+        out["did_not_complete"] = int(m.group(1))
+
     tail = re.findall(r"OCCS=\s*(\d+)", log_text)
     out["remaining"] = int(tail[-1]) if tail else None
+
+    # End time of the simulation itself. NOT the same as RSET: the summary's
+    # max completion time covers only occupants who finished, so a truncated
+    # run reports a plausible-looking RSET well below max_time while a
+    # hundred people are still walking.
+    times = re.findall(r"T=\s*([\d,.]+)", log_text)
+    out["sim_end"] = _cz_float(times[-1]) if times else None
 
     return out
 
@@ -273,10 +350,19 @@ def reference_distances(model: PathfinderModel) -> dict:
 
 def validate(model_path: Path, workdir: Path, timeout: int,
              detour_mean: float, detour_max: float,
-             min_reference: float = 100.0) -> tuple[list[str], dict]:
+             min_reference: float = 100.0,
+             override_max_time: float | None = None,
+             free_flow: int = 10) -> tuple[list[str], dict]:
     model = PathfinderModel.from_file(model_path)
     ref = reference_distances(model)
-    log = run_simulation(model_path, workdir, timeout)
+    max_time = 0.0
+    for line in model.param_lines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] == "max_time":
+            max_time = float(parts[1])
+    if override_max_time is not None:
+        max_time = override_max_time
+    log = run_simulation(model_path, workdir, timeout, override_max_time)
     summary = parse_summary(log.read_text(encoding="utf-8", errors="replace"))
     summary["doors"] = parse_door_usage(
         workdir / f"{model_path.stem}_summary.txt"
@@ -289,9 +375,29 @@ def validate(model_path: Path, workdir: Path, timeout: int,
         problems.append("nepodarilo se vycist souhrn ze vystupu solveru")
         return problems, {"summary": summary, "reference": ref}
 
-    if summary.get("remaining"):
+    remaining = summary.get("did_not_complete")
+    if remaining is None:
+        remaining = summary.get("remaining") or 0
+    if remaining:
+        # Distinguish a broken model from a scenario that simply needs longer
+        # than max_time. Both leave occupants inside, but only the first is a
+        # composition defect -- and for the training pipeline the difference
+        # is critical: a truncated run yields a CENSORED RSET, which looks
+        # like a valid number and would quietly poison the dataset.
+        reached = summary.get("occupants", 0) - remaining
+        sim_end = summary.get("sim_end") or 0.0
+        hit_limit = bool(max_time) and sim_end >= max_time * 0.99
+        detail = (
+            f"beh narazil na max_time = {max_time:.0f} s, takze RSET je "
+            "CENZUROVANY, ne skutecny. Zvys max_time v [param], jinak by se "
+            "takovy run nesmel dostat do trenovacich dat."
+            if hit_limit else
+            "beh skoncil driv nez na max_time, takze osoby jsou uvizle - "
+            "to uz je zavada geometrie."
+        )
         problems.append(
-            f"{summary['remaining']} osob neevakuovalo do konce simulace"
+            f"{remaining} z {summary.get('occupants')} osob neevakuovalo "
+            f"({reached} proslo, simulace skoncila v {sim_end:.0f} s); {detail}"
         )
     if summary.get("occupants") != ref["n"]:
         problems.append(
@@ -312,27 +418,76 @@ def validate(model_path: Path, workdir: Path, timeout: int,
     # enough for congestion not to swamp them. Below that they are reported
     # and the real regression check is --baseline: the same consist composed
     # two ways, compared directly.
-    enforce = ref["avg"] >= min_reference
-    if not enforce:
-        logger.info(
-            "  objezd se NEVYNUCUJE: referencni draha %.1f m < %.1f m, na "
-            "takove vzdalenosti do nej mluvi frontovani u dveri vic nez "
-            "trasovani. Pouzij --baseline.", ref["avg"], min_reference,
+    # Detour on the FULL run mixes routing with congestion, so it is only
+    # reported. The thresholds are enforced on the free-flow pass below.
+    free = None
+    if free_flow:
+        thin_path = workdir.parent / "freeflow" / model_path.name
+        n_kept = thin_occupants(model_path, free_flow, thin_path,
+                                max_time=max(max_time, 20000.0))
+        logger.info("free-flow pass: %d z %d osob", n_kept,
+                    summary.get("occupants"))
+        thin_log = run_simulation(thin_path, thin_path.parent / "run",
+                                  timeout, None)
+        thin_summary = parse_summary(
+            thin_log.read_text(encoding="utf-8", errors="replace")
         )
-    elif d_avg > detour_mean:
-        problems.append(
-            f"prumerny objezd {d_avg:.3f} > {detour_mean:.2f} - osoby chodi "
-            "delsi cestou, nez je treba (typicky spatna triangulace navmesh)"
-        )
-    if enforce and d_max > detour_max:
-        problems.append(
-            f"maximalni objezd {d_max:.3f} > {detour_max:.2f}"
-        )
+        thin_ref = reference_distances(PathfinderModel.from_file(thin_path))
+        t_travel = thin_summary.get("travel") or {}
+        if t_travel and thin_ref["avg"]:
+            free = {
+                "n": n_kept,
+                "detour_avg": t_travel["avg"] / thin_ref["avg"],
+                "detour_max": t_travel["max"] / thin_ref["max"],
+                "not_completed": thin_summary.get("did_not_complete") or 0,
+            }
+            if free["not_completed"]:
+                problems.append(
+                    f"free-flow pass: {free['not_completed']} z {n_kept} osob "
+                    "neevakuovalo ani bez kongesce - zavada geometrie"
+                )
+            if free["detour_avg"] > detour_mean:
+                problems.append(
+                    f"free-flow prumerny objezd {free['detour_avg']:.3f} > "
+                    f"{detour_mean:.2f} - bez kongesce uz to muze byt jen "
+                    "trasovani (typicky spatna triangulace navmesh)"
+                )
+            # The MAX over a thinned crowd is dominated by whichever
+            # individuals were sampled -- 9 occupants gave 1.083 and 11 gave
+            # 1.316 on identical geometry. It is only enforced once the
+            # sample is big enough to mean something; the mean is the robust
+            # statistic and carries the check.
+            if n_kept >= 25:
+                if free["detour_max"] > detour_max:
+                    problems.append(
+                        f"free-flow maximalni objezd {free['detour_max']:.3f} "
+                        f"> {detour_max:.2f}"
+                    )
+            elif free["detour_max"] > detour_max:
+                logger.info(
+                    "  free-flow max %.3f > %.2f, ale vzorek %d osob je na "
+                    "maximum maly - rozhoduje prumer",
+                    free["detour_max"], detour_max, n_kept,
+                )
+        else:
+            problems.append("free-flow pass: nepodarilo se vycist souhrn")
+    elif ref["avg"] >= min_reference:
+        if d_avg > detour_mean:
+            problems.append(
+                f"prumerny objezd {d_avg:.3f} > {detour_mean:.2f} (free-flow "
+                "pass vypnut, takze do cisla mluvi i kongesce)"
+            )
+        if d_max > detour_max:
+            problems.append(f"maximalni objezd {d_max:.3f} > {detour_max:.2f}")
 
     exits_used = {k: v for k, v in (summary.get("doors") or {}).items()
                   if any(name in k for name in ref["exits"])}
     metrics = {
         "exits_used": exits_used,
+        "free_flow": free,
+        "max_time": max_time,
+        "sim_end": summary.get("sim_end"),
+        "not_completed": remaining,
         "RSET": comp["max"], "completion_avg": comp["avg"],
         "travel_avg": travel["avg"], "travel_max": travel["max"],
         "ref_avg": ref["avg"], "ref_max": ref["max"],
@@ -347,14 +502,25 @@ def validate(model_path: Path, workdir: Path, timeout: int,
 def report(label: str, metrics: dict) -> None:
     logger.info("%s", label)
     logger.info("  osob                %s", metrics.get("occupants"))
-    logger.info("  RSET                %.1f s", metrics["RSET"])
+    censored = bool(metrics.get("not_completed"))
+    logger.info("  RSET                %.1f s%s", metrics["RSET"],
+                "  (NENI RSET - jen max pres dokoncene)" if censored else "")
+    if metrics.get("not_completed"):
+        logger.info("  neevakuovalo        %d osob (max_time %.0f s)",
+                    metrics["not_completed"], metrics.get("max_time", 0))
     logger.info("  prumerny cas        %.1f s", metrics["completion_avg"])
     logger.info("  usla draha  prum    %.1f m  (referencni %.1f m)",
                 metrics["travel_avg"], metrics["ref_avg"])
     logger.info("  usla draha  max     %.1f m  (referencni %.1f m)",
                 metrics["travel_max"], metrics["ref_max"])
-    logger.info("  OBJEZD      prum    %.3f", metrics["detour_avg"])
-    logger.info("  OBJEZD      max     %.3f", metrics["detour_max"])
+    logger.info("  OBJEZD plny prum   %.3f  (vc. kongesce, jen informace)",
+                metrics["detour_avg"])
+    logger.info("  OBJEZD plny max    %.3f", metrics["detour_max"])
+    free = metrics.get("free_flow")
+    if free:
+        logger.info("  OBJEZD free-flow   prum %.3f  max %.3f  (%d osob, "
+                    "TOTO se vynucuje)",
+                    free["detour_avg"], free["detour_max"], free["n"])
     logger.info("  otevrene exity      %s", metrics["exits"])
     used = metrics.get("exits_used") or {}
     if used:
@@ -386,6 +552,13 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Fail above this mean detour ratio.")
     p.add_argument("--detour-max", type=float, default=DEFAULT_DETOUR_MAX,
                    help="Fail above this maximum detour ratio.")
+    p.add_argument("--free-flow", type=int, default=10,
+                   help="Occupants to keep in the extra free-flow pass that "
+                        "the detour thresholds are judged on; 0 disables it "
+                        "and falls back to judging the full run.")
+    p.add_argument("--max-time", type=float, default=None,
+                   help="Override [param] max_time for this run only [s]. The "
+                        "modules ship 3600 s, too short for a long walkway.")
     p.add_argument("--detour-min-reference", type=float, default=100.0,
                    help="Enforce the detour thresholds only when the mean "
                         "reference distance reaches this many metres; shorter "
@@ -409,13 +582,15 @@ def main(argv: list[str] | None = None) -> int:
         problems, metrics = validate(
             args.model, base / "model", args.timeout,
             args.detour_mean, args.detour_max, args.detour_min_reference,
+            args.max_time, args.free_flow,
         )
         report(f"MODEL {args.model.name}", metrics)
 
         if args.baseline:
             _, bm = validate(args.baseline, base / "baseline", args.timeout,
                              args.detour_mean, args.detour_max,
-                             args.detour_min_reference)
+                             args.detour_min_reference, args.max_time,
+                             args.free_flow)
             report(f"BASELINE {args.baseline.name}", bm)
             logger.info("ROZDIL model - baseline")
             for key, unit in (("RSET", "s"), ("travel_avg", "m"),
