@@ -406,11 +406,10 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
                 f"so it cannot follow {a.kind!r}."
             )
     if modules[-1].rear is not None:
-        logger.warning(
-            "Last module %r exposes an unused rear interface %r. It stays an "
-            "exit_door, so occupants WILL evacuate through the open rear end "
-            "of the train and the resulting RSET will be optimistic. Put a "
-            "module with rear: null last, or close that door.",
+        logger.info(
+            "Last module %r exposes an unused rear interface %r; it will be "
+            "closed at t=0 so occupants cannot evacuate through the open rear "
+            "end of the train.",
             modules[-1].kind, modules[-1].model.nodes[modules[-1].rear.node].name,
         )
 
@@ -585,6 +584,16 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
             nxt = modules[following]
             assert nxt.front is not None
             door.room_b = node_maps[following][nxt.front.room]
+
+    # Close an unused trailing interface. It stays an exit_door aperture in
+    # the geometry -- the wagon really does end in an open gangway -- but a
+    # close_door event at t=0 stops occupants using it, which is exactly how
+    # the modules already handle the track-side "_down" doors.
+    if modules[-1].rear is not None:
+        tail = node_maps[-1][modules[-1].rear.node]
+        out.events.append(["0.0", "close_door", str(tail), "-1.0"])
+        logger.info("tail interface closed: close_door on node %d (%s)",
+                    tail, out.nodes[tail].name)
 
     if walkway is not None:
         _attach_walkway(out, walkway, walkway_spec or {}, len(modules),
@@ -1329,6 +1338,12 @@ def main(argv: list[str] | None = None) -> int:
         built.to_file(out_path)
         logger.info("written %s (%.1f kB)", out_path,
                     out_path.stat().st_size / 1024)
+        # [param] points at "<name>_views.json"; the module files ship one
+        # holding an empty list, so write the same rather than leaving
+        # Pathfinder to resolve a missing path.
+        views = out_path.with_name(f"{name}_views.json")
+        views.write_text("[]", encoding="utf-8")
+        logger.info("written %s", views)
     return exit_code
 
 
