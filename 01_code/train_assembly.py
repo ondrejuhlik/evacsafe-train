@@ -608,6 +608,7 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
     ]
 
     _normalise_door_edge_kinds(out)
+    _renumber_node_f2(out)
     _rebuild_behaviour(out, modules[0])
     _rebuild_param(out, name)
     _rebuild_hierarchy(out, modules[0])
@@ -792,17 +793,48 @@ def _stitch_walkway_mesh(out: PathfinderModel, walkway_room: int,
             walls.append(Edge(kind="boundary", v1=a, v2=b))
     out.edges[edge_start:] = kept + walls
 
-    # Fan-triangulate the strip over the new chain.
-    tris = [Tri(room=walkway_room, state="open", v1=far[0], v2=a, v3=b)
-            for a, b in zip(chain, chain[1:])]
-    tris.append(Tri(room=walkway_room, state="open",
-                    v1=far[0], v2=chain[-1], v3=far[1]))
+    # Triangulate as a QUAD STRIP, not a fan.
+    #
+    # Fanning the whole 800 m strip from one corner makes every portal between
+    # adjacent triangles radiate from that single vertex. An occupant walking
+    # along the corridor then crosses portals that all point back at the fan
+    # centre, and the steering weaves from side to side -- measurably: a fan
+    # from the rear corner cost +55 % RSET and +103 m of travel per occupant
+    # against the hand-built consist.
+    #
+    # Mirroring each near-edge vertex onto the far edge turns the strip into
+    # quads whose portals are short and perpendicular to the direction of
+    # travel, which is what a corridor should look like to a navmesh.
+    y_far_val = out.verts[far[0]].y
+    far_chain = [far[0]]
+    for v in chain[1:-1]:
+        far_chain.append(len(out.verts))
+        out.verts.append(Vert(out.verts[v].x, y_far_val, out.verts[v].z))
+    far_chain.append(far[1])
+
+    tris = []
+    for i in range(len(chain) - 1):
+        a, b = chain[i], chain[i + 1]
+        c, d = far_chain[i], far_chain[i + 1]
+        tris.append(Tri(room=walkway_room, state="open", v1=a, v2=b, v3=d))
+        tris.append(Tri(room=walkway_room, state="open", v1=a, v2=d, v3=c))
     out.navmesh[tri_start:] = tris
+
+    # The far wall is now segmented too; its single original edge is gone.
+    far_set = set(far_chain)
+    out.edges[edge_start:] = [
+        e for e in out.edges[edge_start:]
+        if e.door_node is not None or not ({e.v1, e.v2} <= far_set)
+    ] + [
+        Edge(kind="boundary", v1=a, v2=b)
+        for a, b in zip(far_chain, far_chain[1:])
+    ]
 
     logger.info(
         "walkway mesh stitched: %d verts on the near edge (%d of them door "
-        "apertures), %d walls, %d triangles, max drift %.1f mm",
-        len(chain), len(aperture_verts), len(walls), len(tris),
+        "apertures), %d mirrored on the far edge, %d triangles, max drift "
+        "%.1f mm",
+        len(chain), len(aperture_verts), len(far_chain), len(tris),
         max(drift) * 1000 if drift else 0.0,
     )
 
@@ -951,6 +983,37 @@ def integrity_check(model: PathfinderModel, n_wagons: int) -> list[str]:
                 + str([model.nodes[r].name for r in trapped])
             )
     return problems
+
+
+def _renumber_node_f2(out: PathfinderModel) -> None:
+    """Make the nodes' second field unique again across the composed model.
+
+    That field is -1 on almost every node; in the ICE3neo modules only the
+    track-side "_down" doors carry a value, and each module numbers its own
+    from 0. The hand-built consist instead numbers all six of them 0..5
+    sequentially in node order, i.e. the value is model-global, not
+    module-local.
+
+    Copying the module-local values verbatim therefore produced duplicates
+    (0,1,0,1,0,0 instead of 0..5). What the field indexes is not documented in
+    the export, so this reproduces the reference's convention rather than
+    inventing one -- uniqueness is cheap and matching the file that is known
+    to work is the conservative choice.
+    """
+    counter = 0
+    changed = []
+    for node in out.nodes:
+        if node.f2 < 0:
+            continue
+        if node.f2 != counter:
+            changed.append((node.name, node.f2, counter))
+        node.f2 = counter
+        counter += 1
+    if counter:
+        logger.info("[nodes] f2 renumbered 0..%d over %d nodes (%d changed)",
+                    counter - 1, counter, len(changed))
+        for name, old, new in changed:
+            logger.debug("  f2 %s: %d -> %d", name, old, new)
 
 
 def _normalise_door_edge_kinds(out: PathfinderModel) -> None:
