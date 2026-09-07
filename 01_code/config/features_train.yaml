@@ -188,7 +188,22 @@ egress_target:
     kind: scenario_param
     range: [0.70, 1.50]
     source: "TSI SRT (EU 1303/2014) - lavka min. 0,75 m; CSN 73 7508"
-    note: "Platna jen pro EgressMode = walkway_to_station."
+    note: >
+      Platna jen pro EgressMode = walkway_to_station. Scenarova promenna;
+      realizuje se parametrem walkway.geometry.width, ktery pas rozsiruje
+      OD VLAKU - blizsi hrana je dana nastupnimi dvermi vozu a nehybe se.
+      U 167 osob je 1,2 m pas dominantni hrdlo: chuze na 1 km trvala
+      5458 s, tedy prumerna rychlost 0,26 m/s.
+  - name: ExitStep
+    unit: "m"
+    kind: scenario_param
+    range: [50.0, 500.0]
+    source: "TSI SRT (EU 1303/2014) - max. vzdalenost do bezpecneho prostoru"
+    note: >
+      Rozestup nouzovych vychodu podel tunelu. Horni hranice je tentyz
+      normativni strop jako u DistToStation a plati na oba parametry -
+      krok 500 m s nejblizsim exitem 900 m daleko by porad znamenal
+      900 m chuze.
   - name: HeightWalkwayToTOR
     unit: "m"
     kind: scenario_param
@@ -216,14 +231,33 @@ egress_target:
   - name: DistToStation
     unit: "m"
     kind: scenario_param
-    range: [0.0, 1000.0]
-    source: "TSI SRT - vzdalenosti mezi vychody v tunelu; TODO zuzit dle pilotu"
-    note: "Podelna vzdalenost po lavce k vychodu do stanice."
+    range: [0.0, 500.0]
+    source: "TSI SRT (EU 1303/2014) - max. vzdalenost do bezpecneho prostoru"
+    note: >
+      Podelna vzdalenost po lavce k nejblizsimu vychodu. Horni hranice je
+      normativni strop 500 m, ne volba - train_assembly.py ji vynucuje
+      konstantou TSI_MAX_EXIT_DISTANCE a prekroceni je chyba.
+      Realizuje se parametrem walkway.geometry.dist_nearest_exit; merenim
+      potvrzeno, ze se pouzije VZDY jen nejblizsi exit, takze prave tato
+      vzdalenost ridi evakuaci.
+  - name: WidthStationExit
+    unit: "m"
+    kind: scenario_param
+    range: [1.0, 4.0]
+    source: >
+      TODO: overit minimalni sirku dveri prichodu dle TSI SRT. Modul
+      ICE3neo_lavka ma 3,0 m, horni hranice je z nej.
+    note: >
+      Sirka apertury nouzoveho vychodu z lavky. Scenarova promenna -
+      spolu s WidthWalkway urcuje, ktere hrdlo vaze: pri sirokem exitu a
+      uzke lavce vaze lavka a exit se nikdy neuplatni.
   - name: CountStationExits
     unit: "-"
-    kind: scenario_param
-    range: [1, 4]
-    source: "TODO"
+    kind: derived
+    note: >
+      NENI scenarova promenna. Vyplyva z delky lavky v danem smeru,
+      DistToStation a ExitStep, a pocita se pro kazdy smer zvlast
+      (dopredu od nosu, dozadu od zadi).
 
 # ============================================================
 # D) OBSAZENOST A SKLADBA POPULACE

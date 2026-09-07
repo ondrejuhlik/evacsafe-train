@@ -1,49 +1,131 @@
-"""Generate and batch-run Pathfinder evacuation scenarios.
+"""Sample evacuation scenarios and materialise one Pathfinder model each.
 
-Draws scenario parameters from the ranges declared in
-config/features_train.yaml, writes one .pfd per scenario and runs
-N_RUNS_PER_SCENARIO stochastic repetitions of each.
+What a scenario is
+------------------
+A draw from the declared parameter ranges, turned into a consist .txt by
+train_assembly. Every sampled variable is a feature in
+config/features_train.yaml, and its range is read from there through
+data_validation -- CONTEXT.md 5.2 makes that the single source of thresholds,
+so this script never carries bounds of its own.
 
-RNG (CONTEXT.md 5.2): MT19937 for parametric variates, PCG64 for
-door placement. Both seeds are logged so a batch is reproducible.
+Sampled here
+------------
+WidthWalkway       walkway width, growing away from the train
+WidthStationExit   width of each emergency exit aperture
+DistToStation      distance to the NEAREST exit, in each direction
+ExitStep           spacing of the exits beyond that
+CountWagons        consist length, and which wagon types make it up
 
-Parameter ranges come from standards and public datasheets only --
-never from customer CAD (CONTEXT.md 5.1, hard rule).
+The first two vary the pair that decides which bottleneck binds: a wide exit
+on a narrow walkway is never the constraint, and vice versa. That interaction
+is why they are sampled together rather than held at the module's values.
 
-Status: SKELETON -- CLI, logging and step outline only. Implementation is
-deliberately absent until the structure is approved (CONTEXT.md 7.7).
+NOT sampled yet, and it matters
+-------------------------------
+Occupant load, door availability and the behavioural inputs (walking speeds,
+pre-evacuation times) all come from the wagon modules as authored, so every
+scenario currently carries the same 167 people with the same speeds. Until
+those vary too, a dataset from this script spans geometry only -- it cannot
+train the occupancy or behavioural response the requirement catalogue asks
+for. Occupant sampling needs the modules to expose a distribution rather than
+a fixed occupant list.
+
+Provenance
+----------
+RNG follows CONTEXT.md 5.2: MT19937 for the parametric variates, PCG64 for
+the discrete consist composition. Both seeds are derived from --seed and
+written into the manifest, so any scenario can be regenerated exactly.
 """
 
 from __future__ import annotations
 
+import csv
 import logging
+from pathlib import Path
+
+import numpy as np
+import yaml
 
 from logging_setup import base_parser, log_run_header, resolve_paths, setup_logging
+from train_assembly import (
+    AssemblyError,
+    WalkwayParams,
+    assemble,
+    integrity_check,
+)
 
 logger = logging.getLogger(__name__)
 
 SCRIPT = "01_Simulace.py"
 
+#: Sampled walkway variable -> WalkwayParams field.
+WALKWAY_VARS = {
+    "WidthWalkway": "width",
+    "WidthStationExit": "exit_width",
+    "DistToStation": "dist_nearest_exit",
+    "ExitStep": "exit_step",
+}
+
+
+def feature_ranges(names) -> dict[str, tuple[float, float]]:
+    """Ranges for the given features, from the central validation module."""
+    import data_validation as dv
+
+    out = {}
+    for name in names:
+        bounds = dv.MODEL_VALIDITY_RANGES.get(name)
+        if bounds is None:
+            raise AssemblyError(
+                f"Feature {name!r} has no range in features_train.yaml, so it "
+                "cannot be sampled. Add one with a normative source."
+            )
+        out[name] = bounds
+    return out
+
+
+def sample_consist(rng: np.random.Generator, catalogue: dict,
+                   min_wagons: int, max_wagons: int) -> list[str]:
+    """Draw a consist: leading wagon, middles, then a wagon that ends the train.
+
+    Composition is constrained by the catalogue's declared interfaces rather
+    than by names: only a module with no front interface can lead, and only
+    one with no rear interface can close the train without leaving an open
+    gangway that occupants would evacuate through.
+    """
+    heads = [k for k, v in catalogue.items() if v.get("front") in (None, "none")]
+    tails = [k for k, v in catalogue.items() if v.get("rear") in (None, "none")]
+    middles = [k for k in catalogue if k not in heads and k not in tails]
+    if not heads or not tails:
+        raise AssemblyError(
+            "Catalogue needs at least one module without a front interface "
+            "(to lead) and one without a rear interface (to close the train)."
+        )
+
+    n = int(rng.integers(min_wagons, max_wagons + 1))
+    consist = [heads[int(rng.integers(len(heads)))]]
+    for _ in range(max(0, n - 2)):
+        pool = middles or [k for k in catalogue if k not in heads]
+        consist.append(pool[int(rng.integers(len(pool)))])
+    if n >= 2:
+        consist.append(tails[int(rng.integers(len(tails)))])
+    return consist
+
 
 def build_parser():
     parser = base_parser(__doc__.strip().splitlines()[0])
-    parser.add_argument(
-        "--n-scenarios",
-        type=int,
-        default=1000,
-        help="Number of scenarios to generate.",
-    )
-    parser.add_argument(
-        "--n-runs",
-        type=int,
-        default=30,
-        help="Stochastic runs per scenario (tunnel precedent: 30).",
-    )
-    parser.add_argument(
-        "--egress-mode",
-        default="all",
-        help="Restrict generation to one EgressMode level, or 'all'.",
-    )
+    parser.add_argument("--n-scenarios", type=int, default=10,
+                        help="Number of scenarios to sample.")
+    parser.add_argument("--modules", type=Path,
+                        default=Path(__file__).resolve().parent
+                        / "config" / "train_modules.yaml",
+                        help="Wagon module catalogue.")
+    parser.add_argument("--walkway", default="lavka",
+                        help="Walkway module from the catalogue.")
+    parser.add_argument("--out-dir", type=Path, default=None,
+                        help="Where to write the models; default is "
+                             "03_data/00_raw/scenarios (git-ignored).")
+    parser.add_argument("--min-wagons", type=int, default=3)
+    parser.add_argument("--max-wagons", type=int, default=8)
     return parser
 
 
@@ -53,21 +135,100 @@ def main(argv=None) -> int:
     log_run_header(logger, SCRIPT, args)
     paths = resolve_paths(args.config)
 
-    # Steps:
-    #  1. Load parameter ranges via data_validation.MODEL_VALIDITY_RANGES.
-    #  2. Draw scenario parameter sets (MT19937) and door layouts (PCG64).
-    #  3. Reject parameter sets that violate geometric consistency
-    #  4.    (e.g. CountDoorsAvail > CountDoorsTotal).
-    #  5. Emit one .pfd per scenario from the template geometry.
-    #  6. Launch Pathfinder per run; collect exit codes and timings.
-    #  7. Write a generation log (scenario id -> parameters -> seed) that
-    #  8.    02_Dataset.py can join against.
+    with args.modules.open(encoding="utf-8") as fh:
+        cfg = yaml.safe_load(fh)
+    catalogue = cfg["modules"]
+    token = cfg.get("interface_token", "PRECHOD")
+    walkway_spec = (cfg.get("walkway") or {}).get(args.walkway)
+    if walkway_spec is None:
+        logger.error("Unknown walkway %r. Available: %s", args.walkway,
+                     sorted((cfg.get("walkway") or {})))
+        return 1
 
-    logger.warning("Not implemented: %s", SCRIPT)
+    out_dir = args.out_dir or (Path(paths["data"]["raw"]) / "scenarios")
 
-    raise NotImplementedError(
-        f"{SCRIPT} is a skeleton; implement the steps outlined above."
-    )
+    # MT19937 for the parametric variates, PCG64 for discrete composition.
+    param_rng = np.random.Generator(np.random.MT19937(args.seed))
+    consist_rng = np.random.Generator(np.random.PCG64(args.seed))
+    logger.info("RNG: MT19937(seed=%d) parametry, PCG64(seed=%d) skladba",
+                args.seed, args.seed)
+
+    try:
+        ranges = feature_ranges(WALKWAY_VARS)
+    except AssemblyError as exc:
+        logger.error("%s", exc)
+        return 1
+    for name, (lo, hi) in ranges.items():
+        logger.info("  %-18s [%g, %g]  -> WalkwayParams.%s",
+                    name, lo, hi, WALKWAY_VARS[name])
+
+    base_params = WalkwayParams.from_spec(walkway_spec)
+    rows: list[dict] = []
+    failures = 0
+
+    for i in range(args.n_scenarios):
+        scenario = 2000 + i
+        drawn = {name: float(param_rng.uniform(lo, hi))
+                 for name, (lo, hi) in ranges.items()}
+        consist = sample_consist(consist_rng, catalogue,
+                                 args.min_wagons, args.max_wagons)
+
+        params = WalkwayParams(**{**base_params.__dict__})
+        for name, field in WALKWAY_VARS.items():
+            setattr(params, field, drawn[name])
+
+        row = {
+            "Scenario": scenario,
+            "Consist": "+".join(consist),
+            "CountWagons": len(consist),
+            **{k: round(v, 4) for k, v in drawn.items()},
+            "seed": args.seed,
+        }
+
+        if args.dry_run:
+            rows.append({**row, "status": "dry-run", "model": ""})
+            continue
+
+        target = out_dir / f"{scenario}" / f"{scenario}.txt"
+        try:
+            model = assemble(consist, catalogue, name=str(scenario),
+                             seed=args.seed, token=token, tol=args.tol
+                             if hasattr(args, "tol") else 1e-2,
+                             walkway_spec=walkway_spec,
+                             walkway_params=params)
+            problems = integrity_check(model, len(consist))
+            if problems:
+                raise AssemblyError("; ".join(problems[:3]))
+            model.to_file(target)
+            (target.parent / f"{scenario}_views.json").write_text(
+                "[]", encoding="utf-8"
+            )
+            rows.append({**row, "status": "ok", "model": str(target)})
+            logger.info("scenar %d: %s, lavka %.2f m, exit %.2f m, "
+                        "dist %.0f m, krok %.0f m -> %s",
+                        scenario, "+".join(consist), drawn["WidthWalkway"],
+                        drawn["WidthStationExit"], drawn["DistToStation"],
+                        drawn["ExitStep"], target.name)
+        except AssemblyError as exc:
+            failures += 1
+            rows.append({**row, "status": f"FAILED: {exc}", "model": ""})
+            logger.error("scenar %d selhal: %s", scenario, exc)
+
+    manifest = out_dir / "scenarios.csv"
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    with manifest.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=list(rows[0]) if rows else [])
+        writer.writeheader()
+        writer.writerows(rows)
+    logger.info("manifest: %s (%d scenaru, %d selhalo)",
+                manifest, len(rows), failures)
+
+    if failures:
+        logger.warning(
+            "%d scenaru se nepodarilo sestavit; radky se statusem FAILED v "
+            "manifestu ukazuji duvod. Nesmi projit do datasetu.", failures,
+        )
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":

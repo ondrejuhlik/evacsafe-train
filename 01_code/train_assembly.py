@@ -736,9 +736,55 @@ class WalkwayParams:
         if self.exit_side != "near" and self.width < self.exit_width:
             logger.warning(
                 "exit_width %.2f m exceeds the walkway width %.2f m; the exit "
-                "aperture is wider than the corridor leading to it.",
+                "aperture is wider than the corridor leading to it, so the "
+                "walkway is the binding bottleneck and the exit never is.",
                 self.exit_width, self.width,
             )
+        self.check_feature_ranges()
+
+    #: Walkway parameter -> the feature whose declared range governs it.
+    #: These are SCENARIO VARIABLES, so their bounds belong in
+    #: features_train.yaml with a normative citation, not in this file.
+    FEATURE_OF = {
+        "width": "WidthWalkway",
+        "exit_width": "WidthStationExit",
+        "dist_nearest_exit": "DistToStation",
+        "exit_step": "ExitStep",
+    }
+
+    def check_feature_ranges(self) -> None:
+        """Hold the scenario variables to their declared feature ranges.
+
+        The ranges live in features_train.yaml behind data_validation, which
+        CONTEXT.md 5.2 makes the single source of thresholds. Without this the
+        generator could happily build a 0.3 m walkway that the trained model
+        would then be asked to predict for -- geometry outside the declared
+        validity domain, produced by our own pipeline.
+        """
+        try:
+            import data_validation as dv
+        except Exception as exc:                      # config problems only
+            logger.warning("Feature ranges unavailable (%s); not checked.", exc)
+            return
+
+        for field, feature in self.FEATURE_OF.items():
+            bounds = dv.MODEL_VALIDITY_RANGES.get(feature)
+            if bounds is None:
+                logger.warning(
+                    "Feature %r declares no range; %s unchecked.",
+                    feature, field,
+                )
+                continue
+            value = getattr(self, field)
+            lo, hi = bounds
+            if not lo <= value <= hi:
+                raise AssemblyError(
+                    f"{field} = {value:g} is outside the declared range of "
+                    f"{feature} [{lo:g}, {hi:g}] (features_train.yaml). "
+                    "Either the scenario is out of the model's validity "
+                    "domain, or the range needs widening with a normative "
+                    "source."
+                )
 
 
 def _template_exit_side(model: PathfinderModel, exit_node: int,
