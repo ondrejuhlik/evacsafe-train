@@ -25,6 +25,8 @@
 04_results/
 99_scratch/
 02_model/checkpoints/
+02_model/3D/
+02_model/ICE3neo_geom/
 00_publikace/data/
 00_publikace/paper/
 **/__pycache__/
@@ -75,6 +77,14 @@
 !02_model/release/**/*.txt
 !02_model/release/**/*.json
 !02_model/release/**/*.yaml
+
+# Zdrojove moduly soupravy ICE3neo - vstupy skladaciho skriptu.
+# Verzuji se POUZE textove konfigurace (.txt geometrie, .json views);
+# jsou to zdroj pravdy, ze ktereho lze soupravu znovu slozit, a dobre
+# se diffuji. Pathfinder binarky .pth (~20 MB/kus) a importovana CAD
+# geometrie .geom (31 MB, ve trech identickych kopiich) zustavaji mimo.
+!02_model/ICE3neo/**/*.txt
+!02_model/ICE3neo/**/*.json
 
 # ------------------------------------------------------------
 # 7) Dokumentace kdekoli
