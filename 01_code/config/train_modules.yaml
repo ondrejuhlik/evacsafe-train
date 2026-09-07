@@ -9,7 +9,7 @@
 # ------------------------------------------------------------
 # PROC JE SOUCASNE POJMENOVANI PROBLEM
 # ------------------------------------------------------------
-# Dnesni jmena kóduji SOUSEDA, ne pozici:
+# Dnesni jmena koduji SOUSEDA, ne pozici:
 #
 #   standard.front = "PRECHOD_ICE3neo_2trida_celo"
 #   standard.rear  = "PRECHOD_ICE3neo_2trida_standard"
@@ -38,7 +38,7 @@
 # by to slo urcit. Musi jit o dve ODLISNE jmena.
 # ============================================================
 
-# Podretezec, kterym se rozhraní hledaji (prefix i pripona).
+# Podretezec, kterym se rozhrani hledaji (prefix i pripona).
 interface_token: PRECHOD
 
 modules:
@@ -100,10 +100,56 @@ modules:
 # Lavka se v x NEPOSOUVA. Jeji souradnice jsou absolutni podel tunelu
 # a jeji delka (800 m) i pozice EXIT1 uvnitr (x ~ 231, sirka 3,0 m)
 # jsou vlastnosti infrastruktury, ne soupravy. Vzdalenost k vychodu
-# je tim pádem feature DistToStation, ne konstanta odvozena z delky
+# je tim padem feature DistToStation, ne konstanta odvozena z delky
 # vlaku.
 walkway:
   lavka:
     path: 02_model/ICE3neo/ICE3neo_lavka/ICE3neo_lavka.txt
     room: LAVKA
     connect_doors: '_up_.*door$'
+
+    # --------------------------------------------------------
+    # PARAMETRICKA GEOMETRIE
+    # --------------------------------------------------------
+    # Modul lavky slouzi jako SABLONA (uzel mistnosti, uzel exitu,
+    # radek dveri, barvy, podlazi). Vlastni pas - rozsah, sirka,
+    # retez vertu, steny a trojuhelniky - se GENERUJE podle nize
+    # uvedenych parametru, takze puvodnich 800 m geometrie se
+    # zahazuje.
+    geometry:
+
+      # Sirka pasu MERENA OD VLAKU. Blizsi hrana (y = 1,0678) je dana
+      # nastupnimi dvermi vozu a nikdy se nehybe; meni se poloha
+      # vzdalenejsi hrany. Modul ma 1,200 m.
+      width: 1.20
+
+      # POCATEK EXITU: prvni exit zacina tuto vzdalenost PRED nosem
+      # celniho vozu. Pattern exitu je tim vlastnosti tunelu s
+      # definovanym pocatkem, ne funkci delky soupravy - proto je
+      # vzdalenost vozu k nejblizsimu exitu reprodukovatelna mezi
+      # soupravami, coz potrebuje feature DistToStation.
+      exit_first_offset: 1000.0
+
+      # Rozestup dalsich exitu.
+      exit_step: 500.0
+
+      # Sirka apertury jednoho exitu. Modul ma 3,0 m.
+      exit_width: 3.0
+
+      # Pocet exitu. null = generuj, dokud jeden nelezi za zadi
+      # soupravy, tedy pokryj soupravu libovolne delky.
+      exit_count: null
+
+      # Na ktere hrane pasu exity lezi.
+      #   far  - vzdalenejsi hrana, tedy od koleje. Fyzikalne
+      #          spravne (utekova cesta vede od vlaku) a hlavne se
+      #          nemuze potkat s nastupnimi dvermi.
+      #   near - blizsi hrana, jak to ma modul ICE3neo_lavka. Pri
+      #          malem exit_step muze kolidovat s nastupnimi dvermi;
+      #          skript to detekuje a skonci chybou.
+      # POZOR: vychozi 'far' je ODCHYLKA od rucniho modelu, kde
+      # EXIT1 lezi na blizsi hrane (y = 1,0678).
+      exit_side: far
+
+      # Kolik pasu pridat za nejvzdalenejsi prvek na obou koncich.
+      margin: 20.0

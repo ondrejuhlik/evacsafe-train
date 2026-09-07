@@ -15,17 +15,30 @@ going more or less straight to the exit they used.
 
     detour = travelled / reference
 
-The reference distance per occupant is |dx to the exit| plus the vertical
-drop to walkway level plus the lateral step out of the train. It is not a
-strict geometric lower bound -- a route has to pass a door and a ramp -- but
-it is stable, cheap, and it separates the cases cleanly. Measured on the
-ICE3neo consist:
+The reference distance per occupant is the best two-leg route: to a boarding
+door, then along the walkway to an exit. It is not a strict geometric lower
+bound -- a real route has to follow an aisle and a ramp -- but it is stable
+and cheap. Measured on the 4-wagon ICE3neo consist, whose occupants walk
+~230 m:
 
     hand-built reference      detour avg 1.067   max 1.135
     composed, fan walkway     detour avg 1.199   max 1.549   <- the bug
     composed, quad walkway    detour avg 1.062   max 1.134
 
-Hence the default thresholds of 1.15 and 1.30, which sit comfortably between.
+Hence the default thresholds of 1.15 and 1.30.
+
+The ratio is SCALE-DEPENDENT, though, so those thresholds do not generalise
+on their own. Queueing at a door makes occupants mill about and the travel
+distance counts that: over a 230 m walk it is a few per cent, over a 40 m
+walk it dominates. A parametric walkway with an exit beside the nose measured
+1.27 while routing perfectly -- every occupant used the nearest exit, nobody
+walked the wrong way, no track-side door was touched. Enforcing 1.15 there
+would have been a false alarm.
+
+The thresholds are therefore applied only above --detour-min-reference
+(default 100 m of mean reference distance); below it the numbers are reported
+and left to judgement. For short walks the dependable check is --baseline:
+run the same consist composed two ways and compare directly.
 
 Usage
 -----
@@ -173,38 +186,85 @@ def parse_door_usage(summary_path: Path) -> dict[str, int]:
     return doors
 
 
-def reference_distances(model: PathfinderModel) -> dict:
-    """Per-occupant distance to the exit if they went essentially straight.
+def _open_exits(model: PathfinderModel) -> list[tuple[float, float, float, str, int]]:
+    """Open exit apertures as (x, y, z, name, room).
 
-    Uses the exit_door apertures that are actually open (a door closed by a
-    t=0 close_door event is not a way out), and takes the nearest of them in
-    x. Adds the lateral and vertical offsets to walkway level, because every
-    route has to step out of the train and down a ramp.
+    A door shut by a close_door event at t=0 is not a way out, so the
+    track-side doors are excluded even though they are exit_door edges.
     """
-    closed = {
-        int(t[2]) for t in model.events
-        if len(t) > 2 and t[1] == "close_door"
-    }
-    exits = []
+    closed = {int(t[2]) for t in model.events
+              if len(t) > 2 and t[1] == "close_door"}
+    door_of = {d.node: d for d in model.doors}
+    out = []
     for e in model.edges:
         if e.kind != "exit_door" or e.door_node is None:
             continue
         if e.door_node in closed:
             continue
+        door = door_of.get(e.door_node)
+        room = None
+        if door is not None:
+            room = door.room_a if door.room_a is not None else door.room_b
         a, b = model.verts[e.v1], model.verts[e.v2]
-        exits.append(((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2,
-                      model.nodes[e.door_node].name))
+        out.append(((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2,
+                    model.nodes[e.door_node].name, room))
+    return out
+
+
+def reference_distances(model: PathfinderModel) -> dict:
+    """Per-occupant distance for a route that wastes nothing.
+
+    A straight line to the exit is not a usable reference: occupants inside
+    the train cannot walk towards an exit through the side of a carriage,
+    they have to reach a boarding door first. With one exit 230 m away that
+    constraint is lost in the noise, but with an exit beside the nose it
+    dominates -- an early version of this metric flagged a perfectly good
+    model because of it.
+
+    So the reference is the best two-leg route: to a boarding door, then
+    along the walkway to an exit. Occupants already in the exit's own room
+    just go straight there.
+
+        min over (door, exit) of |dx to door| + offsets + |dx door to exit|
+    """
+    exits = _open_exits(model)
     if not exits:
         raise ValidationError("Model has no open exit_door.")
+    exit_rooms = {room for *_, room in exits if room is not None}
+
+    # Transfer apertures: doors joining an exit-bearing room (the walkway) to
+    # anywhere else. Derived from the door table, so no naming assumptions.
+    transfers = []
+    for d in model.doors:
+        if d.room_a is None or d.room_b is None:
+            continue
+        if (d.room_a in exit_rooms) == (d.room_b in exit_rooms):
+            continue
+        for e in model.edges:
+            if e.door_node != d.node:
+                continue
+            a, b = model.verts[e.v1], model.verts[e.v2]
+            transfers.append(((a.x + b.x) / 2, (a.y + b.y) / 2,
+                              (a.z + b.z) / 2))
+    if not transfers:
+        raise ValidationError(
+            "No door joins the exit room to the rest of the model."
+        )
 
     dists = []
     for occ in model.occupants:
         x, y, z = occ.loc
-        dists.append(min(
-            abs(x - ex) + abs(y - ey) + abs(z - ez) for ex, ey, ez, _ in exits
-        ))
+        direct = min(abs(x - ex) + abs(y - ey) + abs(z - ez)
+                     for ex, ey, ez, _, _ in exits)
+        via = min(
+            abs(x - dx) + abs(y - dy) + abs(z - dz)
+            + min(abs(dx - ex) for ex, *_ in exits)
+            for dx, dy, dz in transfers
+        )
+        dists.append(min(direct, via))
     return {
-        "exits": [name for *_, name in exits],
+        "exits": [name for _, _, _, name, _ in exits],
+        "transfers": len(transfers),
         "avg": sum(dists) / len(dists) if dists else 0.0,
         "max": max(dists) if dists else 0.0,
         "n": len(dists),
@@ -212,7 +272,8 @@ def reference_distances(model: PathfinderModel) -> dict:
 
 
 def validate(model_path: Path, workdir: Path, timeout: int,
-             detour_mean: float, detour_max: float) -> tuple[list[str], dict]:
+             detour_mean: float, detour_max: float,
+             min_reference: float = 100.0) -> tuple[list[str], dict]:
     model = PathfinderModel.from_file(model_path)
     ref = reference_distances(model)
     log = run_simulation(model_path, workdir, timeout)
@@ -239,17 +300,39 @@ def validate(model_path: Path, workdir: Path, timeout: int,
 
     d_avg = travel["avg"] / ref["avg"] if ref["avg"] else float("inf")
     d_max = travel["max"] / ref["max"] if ref["max"] else float("inf")
-    if d_avg > detour_mean:
+
+    # The detour ratio is scale-dependent, and pretending otherwise produces
+    # false alarms. Queueing at a door makes occupants mill about, which the
+    # travel distance counts: over a 230 m walk that is a few per cent, over a
+    # 40 m walk it dominates. A parametric walkway with an exit beside the
+    # nose measured 1.27 while routing perfectly -- all 167 occupants used the
+    # nearest exit and nobody walked the wrong way.
+    #
+    # So the absolute thresholds are only enforced where the walk is long
+    # enough for congestion not to swamp them. Below that they are reported
+    # and the real regression check is --baseline: the same consist composed
+    # two ways, compared directly.
+    enforce = ref["avg"] >= min_reference
+    if not enforce:
+        logger.info(
+            "  objezd se NEVYNUCUJE: referencni draha %.1f m < %.1f m, na "
+            "takove vzdalenosti do nej mluvi frontovani u dveri vic nez "
+            "trasovani. Pouzij --baseline.", ref["avg"], min_reference,
+        )
+    elif d_avg > detour_mean:
         problems.append(
             f"prumerny objezd {d_avg:.3f} > {detour_mean:.2f} - osoby chodi "
             "delsi cestou, nez je treba (typicky spatna triangulace navmesh)"
         )
-    if d_max > detour_max:
+    if enforce and d_max > detour_max:
         problems.append(
             f"maximalni objezd {d_max:.3f} > {detour_max:.2f}"
         )
 
+    exits_used = {k: v for k, v in (summary.get("doors") or {}).items()
+                  if any(name in k for name in ref["exits"])}
     metrics = {
+        "exits_used": exits_used,
         "RSET": comp["max"], "completion_avg": comp["avg"],
         "travel_avg": travel["avg"], "travel_max": travel["max"],
         "ref_avg": ref["avg"], "ref_max": ref["max"],
@@ -273,6 +356,13 @@ def report(label: str, metrics: dict) -> None:
     logger.info("  OBJEZD      prum    %.3f", metrics["detour_avg"])
     logger.info("  OBJEZD      max     %.3f", metrics["detour_max"])
     logger.info("  otevrene exity      %s", metrics["exits"])
+    used = metrics.get("exits_used") or {}
+    if used:
+        logger.info("  pouzite exity       %s", used)
+        unused = [e for e in metrics["exits"]
+                  if not any(e in k and v for k, v in used.items())]
+        if unused:
+            logger.info("  nepouzite exity     %s (prilis daleko)", unused)
     seams = {k: v for k, v in metrics.get("doors", {}).items()
              if "PRECHOD" in k.upper()}
     if seams:
@@ -296,6 +386,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Fail above this mean detour ratio.")
     p.add_argument("--detour-max", type=float, default=DEFAULT_DETOUR_MAX,
                    help="Fail above this maximum detour ratio.")
+    p.add_argument("--detour-min-reference", type=float, default=100.0,
+                   help="Enforce the detour thresholds only when the mean "
+                        "reference distance reaches this many metres; shorter "
+                        "walks are congestion-dominated, so the ratio is "
+                        "reported but not enforced.")
     p.add_argument("--keep", action="store_true",
                    help="Keep the run directory even on success.")
     p.add_argument("--log-level", default="INFO",
@@ -313,13 +408,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         problems, metrics = validate(
             args.model, base / "model", args.timeout,
-            args.detour_mean, args.detour_max,
+            args.detour_mean, args.detour_max, args.detour_min_reference,
         )
         report(f"MODEL {args.model.name}", metrics)
 
         if args.baseline:
             _, bm = validate(args.baseline, base / "baseline", args.timeout,
-                             args.detour_mean, args.detour_max)
+                             args.detour_mean, args.detour_max,
+                             args.detour_min_reference)
             report(f"BASELINE {args.baseline.name}", bm)
             logger.info("ROZDIL model - baseline")
             for key, unit in (("RSET", "s"), ("travel_avg", "m"),

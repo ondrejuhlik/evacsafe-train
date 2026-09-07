@@ -377,7 +377,8 @@ def load_walkway(spec: dict) -> WagonModule:
 
 def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
              token: str = "PRECHOD", tol: float = 1e-2,
-             walkway_spec: dict | None = None) -> PathfinderModel:
+             walkway_spec: dict | None = None,
+             walkway_params: "WalkwayParams | None" = None) -> PathfinderModel:
     """Compose a consist and return the merged model."""
     if not consist:
         raise AssemblyError("Empty consist.")
@@ -596,8 +597,13 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
                     tail, out.nodes[tail].name)
 
     if walkway is not None:
+        # Captured before the walkway is added, so it is the TRAIN extent:
+        # the exit origin is anchored to the leading wagon's nose.
+        train_lo, train_hi = out.x_extent()
         _attach_walkway(out, walkway, walkway_spec or {}, len(modules),
-                        lookup_maps, tol)
+                        lookup_maps, tol,
+                        walkway_params or WalkwayParams(),
+                        train_lo, train_hi)
 
     out.raw["[floors]"] = [
         f"{i}: {row.split(':', 1)[1].strip()}"
@@ -627,243 +633,281 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
     return out
 
 
+@dataclass
+class WalkwayParams:
+    """Parametric walkway geometry.
+
+    The near edge -- the one the train's boarding doors open onto -- is fixed
+    by the wagon modules and is never moved. ``width`` therefore grows the
+    walkway AWAY from the train.
+
+    Exits are anchored, not floated: the first one starts
+    ``exit_first_offset`` metres in front of the leading wagon's nose, and the
+    rest follow at ``exit_step``. That makes the exit pattern a property of
+    the tunnel with a defined origin, so the distance from a given wagon to
+    the nearest exit is reproducible across consists -- which is what the
+    DistToStation feature needs.
+    """
+
+    width: float = 1.20
+    exit_first_offset: float = 1000.0
+    exit_step: float = 500.0
+    exit_width: float = 3.0
+    exit_count: int | None = None
+    exit_side: str = "far"
+    margin: float = 20.0
+
+    @classmethod
+    def from_spec(cls, spec: dict) -> "WalkwayParams":
+        geom = dict((spec or {}).get("geometry") or {})
+        known = {f for f in cls.__dataclass_fields__}
+        unknown = set(geom) - known
+        if unknown:
+            raise AssemblyError(
+                f"Unknown walkway geometry key(s) {sorted(unknown)}; "
+                f"known: {sorted(known)}"
+            )
+        return cls(**geom)
+
+    def validate(self) -> None:
+        if self.width <= 0:
+            raise AssemblyError(f"walkway width must be > 0, got {self.width}")
+        if self.exit_width <= 0:
+            raise AssemblyError(
+                f"exit width must be > 0, got {self.exit_width}"
+            )
+        if self.exit_step <= self.exit_width:
+            raise AssemblyError(
+                f"exit_step ({self.exit_step}) must exceed exit_width "
+                f"({self.exit_width}), otherwise consecutive exits overlap."
+            )
+        if self.exit_side not in ("far", "near"):
+            raise AssemblyError(
+                f"exit_side must be 'far' or 'near', got {self.exit_side!r}"
+            )
+        if self.exit_count is not None and self.exit_count < 1:
+            raise AssemblyError("exit_count must be >= 1 or null")
+        if self.exit_side == "far" and self.width < self.exit_width:
+            logger.warning(
+                "exit_width %.2f m exceeds the walkway width %.2f m; the exit "
+                "aperture is wider than the corridor leading to it.",
+                self.exit_width, self.width,
+            )
+
+
+def _exit_positions(params: WalkwayParams, train_lo: float,
+                    train_hi: float) -> list[float]:
+    """Start x of every exit aperture, in order.
+
+    Origin is the leading wagon's nose minus exit_first_offset. With no
+    exit_count, exits are emitted until one lies past the rear of the train,
+    so a consist of any length is covered.
+    """
+    first = train_lo - params.exit_first_offset
+    positions = []
+    if params.exit_count is not None:
+        positions = [first + k * params.exit_step
+                     for k in range(params.exit_count)]
+    else:
+        x = first
+        limit = train_hi + params.margin
+        while x <= limit:
+            positions.append(x)
+            x += params.exit_step
+            if len(positions) > 10_000:
+                raise AssemblyError(
+                    "exit_step too small for the consist: over 10 000 exits."
+                )
+    if not positions:
+        raise AssemblyError("No exits generated; check exit_count/exit_step.")
+    return positions
+
+
 def _attach_walkway(out: PathfinderModel, walkway: WagonModule, spec: dict,
-                    n_wagons: int, lookup_maps: dict, tol: float) -> None:
-    """Append the walkway and re-point every boarding door at its room.
+                    n_wagons: int, lookup_maps: dict, tol: float,
+                    params: WalkwayParams, train_lo: float,
+                    train_hi: float) -> None:
+    """Generate the walkway from parameters and connect the train to it.
 
-    The wagon modules' boarding doors ("..._up_..._door") hang on the
-    exterior: their [doors] row has ``-`` as the second room. Attaching the
-    walkway means filling that in. The doors, their edges and the ramps down
-    to z = 0.5 already exist in the wagon modules, so no geometry is
-    generated here -- only the room reference is completed.
+    The walkway module is used as a TEMPLATE, not transplanted: its room
+    node, exit node and door row supply the naming and display fields, while
+    the strip itself -- extent, width, vertex chain, walls and triangles -- is
+    generated so width and exit spacing can be varied. Its own 800 m of
+    geometry is discarded.
 
-    The walkway is NOT shifted in x: its coordinates are absolute along the
-    tunnel and its length (and the position of EXIT1 within it) is a property
-    of the infrastructure, not of the consist.
+    The strip is a quad strip over a shared set of x breakpoints (walkway
+    ends, boarding-door apertures, exit apertures), so every portal is short
+    and perpendicular to the direction of travel. A fan triangulation here
+    made occupants weave and cost 55 % on RSET; see the module docstring.
     """
     model = walkway.model
     room_name = spec.get("room", "LAVKA")
     pattern = re.compile(spec.get("connect_doors", r"_up_.*door$"))
+    params.validate()
 
-    local_rooms = [i for i, n in enumerate(model.nodes) if n.name == room_name]
-    if len(local_rooms) != 1:
+    room_locals = [i for i, n in enumerate(model.nodes) if n.name == room_name]
+    if len(room_locals) != 1:
         raise AssemblyError(
             f"Walkway module must contain exactly one room named "
-            f"{room_name!r}, found {len(local_rooms)}."
+            f"{room_name!r}, found {len(room_locals)}."
+        )
+    room_local = room_locals[0]
+    exit_locals = [i for i in range(len(model.nodes)) if i != room_local]
+    if not exit_locals:
+        raise AssemblyError(
+            "Walkway module has no exit node to use as a template."
+        )
+    exit_local = exit_locals[0]
+    exit_door_tpl = model.doors[model.door_for_node(exit_local)] \
+        if model.door_for_node(exit_local) is not None else None
+    if exit_door_tpl is None:
+        raise AssemblyError(
+            f"Walkway template exit {model.nodes[exit_local].name!r} has no "
+            "row in [doors]."
         )
 
-    # A boarding-door aperture vert can sit exactly on a vert the walkway
-    # already has: the standard wagon's left door opens at x = 0.677925 and
-    # the walkway module happens to carry its own vert there. Appending both
-    # puts two coincident verts in the near-edge chain, which collapses one
-    # quad to zero width and yields degenerate triangles. Absorb the
-    # walkway's copy into the wagon's, the same way a seam is welded -- the
-    # wagon's vert is the one that stitches the two meshes.
-    boarding_verts: dict[tuple, int] = {}
-    for e in out.edges:
-        if e.door_node is None:
-            continue
-        if not pattern.search(out.nodes[e.door_node].name):
-            continue
-        for v in (e.v1, e.v2):
-            p = out.verts[v]
-            boarding_verts[(round(p.x, 3), round(p.y, 3), round(p.z, 3))] = v
+    near_y = min(v.y for v in model.verts)
+    level_z = min(v.z for v in model.verts)
+    far_y = near_y + params.width
+    disp_map = lookup_maps["[nodedisp]"][n_wagons]
 
-    vmap = {}
-    absorbed_here = 0
-    for i, v in enumerate(model.verts):
-        key = (round(v.x, 3), round(v.y, 3), round(v.z, 3))
-        existing = boarding_verts.get(key)
-        if existing is not None:
-            vmap[i] = existing
-            absorbed_here += 1
-            continue
-        vmap[i] = len(out.verts)
-        out.verts.append(Vert(v.x, v.y, v.z))
-    if absorbed_here:
-        logger.info(
-            "walkway: %d vert(s) coincided with a boarding-door aperture and "
-            "were absorbed into it", absorbed_here,
-        )
+    def add_node(tpl: Node, name: str, index: int) -> int:
+        out.nodes.append(Node(
+            name=name,
+            disp=disp_map.get(tpl.disp, tpl.disp) if tpl.disp >= 0 else tpl.disp,
+            f2=tpl.f2,
+            hash=_stable_hash(0, n_wagons, index, name),
+            path=tpl.path.split("->", 1)[0] + "->" + name
+            if "->" in tpl.path else name,
+        ))
+        return len(out.nodes) - 1
 
-    disp_map = lookup_maps["[nodedisp]"][n_wagons]   # walkway is last
-    nmap = {}
-    for i, n in enumerate(model.nodes):
-        nmap[i] = len(out.nodes)
-        out.nodes.append(
-            Node(name=n.name,
-                 disp=disp_map.get(n.disp, n.disp) if n.disp >= 0 else n.disp,
-                 f2=n.f2,
-                 hash=_stable_hash(0, n_wagons, i, n.name),
-                 path=n.path)
-        )
-    walkway_room = nmap[local_rooms[0]]
+    walkway_room = add_node(model.nodes[room_local], room_name, 0)
 
-    for d in model.doors:
-        out.doors.append(
-            Door(node=nmap[d.node], width=d.width,
-                 room_a=nmap[d.room_a] if d.room_a is not None else None,
-                 room_b=nmap[d.room_b] if d.room_b is not None else None,
-                 rest=list(d.rest))
-        )
-
-    edge_start, tri_start = len(out.edges), len(out.navmesh)
-    for e in model.edges:
-        out.edges.append(
-            Edge(kind=e.kind, v1=vmap[e.v1], v2=vmap[e.v2],
-                 door_node=nmap[e.door_node] if e.door_node is not None else None)
-        )
-    for t in model.navmesh:
-        out.navmesh.append(
-            Tri(room=nmap[t.room], state=t.state,
-                v1=vmap[t.v1], v2=vmap[t.v2], v3=vmap[t.v3])
-        )
-
-    # Complete the boarding doors in the doors table.
-    connected: list[Door] = []
+    # ---- boarding-door apertures already present on the near edge --------
+    boarding: list[tuple[float, float, int, int]] = []   # x1, x2, v1, v2
     for door in out.doors:
         node_name = out.nodes[door.node].name
         if not pattern.search(node_name):
             continue
-        if door.room_a is None and door.room_b is None:
-            raise AssemblyError(f"Boarding door {node_name!r} has no room.")
         if door.room_a is not None and door.room_b is not None:
-            continue                     # already connected
+            continue                       # already connected to something
+        for e in out.edges:
+            if e.door_node != door.node:
+                continue
+            p1, p2 = out.verts[e.v1], out.verts[e.v2]
+            if abs(p1.y - near_y) > tol or abs(p2.y - near_y) > tol:
+                raise AssemblyError(
+                    f"Boarding door {node_name!r} sits at y={p1.y:.4f}, not on "
+                    f"the walkway near edge y={near_y:.4f}."
+                )
+            lo_x, hi_x = sorted((p1.x, p2.x))
+            v_lo, v_hi = (e.v1, e.v2) if p1.x <= p2.x else (e.v2, e.v1)
+            boarding.append((lo_x, hi_x, v_lo, v_hi))
         if door.room_b is None:
             door.room_b = walkway_room
         else:
             door.room_a = walkway_room
-        connected.append(door)
-
-    if not connected:
+    if not boarding:
         raise AssemblyError(
             f"No boarding door matched {pattern.pattern!r}; the walkway would "
-            "be unreachable. Door node names present: "
+            f"be unreachable. Door nodes present: "
             f"{sorted({n.name for n in out.nodes})}"
         )
+    boarding.sort()
 
-    _stitch_walkway_mesh(out, walkway_room, edge_start, tri_start,
-                         connected, tol)
+    # ---- exits ------------------------------------------------------------
+    exit_starts = _exit_positions(params, train_lo, train_hi)
+    exits = [(x, x + params.exit_width) for x in exit_starts]
 
-    exits = [out.nodes[e.door_node].name for e in out.edges[edge_start:]
-             if e.kind == "exit_door" and e.door_node is not None]
-    logger.info("walkway attached: room %r, %d boarding doors connected, "
-                "exit(s): %s", room_name, len(connected), exits or "NONE")
-    if not exits:
-        logger.warning(
-            "Walkway carries no exit_door; occupants can leave the train but "
-            "not the tunnel."
-        )
+    if params.exit_side == "near":
+        for (ex1, ex2) in exits:
+            for (b1, b2, _, _) in boarding:
+                if ex1 < b2 and b1 < ex2:
+                    raise AssemblyError(
+                        f"Exit at x=[{ex1:.2f}, {ex2:.2f}] overlaps the "
+                        f"boarding door at x=[{b1:.2f}, {b2:.2f}]. Move the "
+                        "exits to the far edge (exit_side: far) or change "
+                        "exit_first_offset / exit_step."
+                    )
 
+    # ---- extent and breakpoints ------------------------------------------
+    lo = min(train_lo, exits[0][0]) - params.margin
+    hi = max(train_hi, exits[-1][1]) + params.margin
 
-def _stitch_walkway_mesh(out: PathfinderModel, walkway_room: int,
-                         edge_start: int, tri_start: int,
-                         connected: list[Door], tol: float) -> None:
-    """Weave the boarding-door apertures into the walkway mesh.
+    breaks: set[float] = {lo, hi}
+    for b1, b2, _, _ in boarding:
+        breaks.update((b1, b2))
+    for e1, e2 in exits:
+        breaks.update((e1, e2))
+    chain_x = sorted(breaks)
 
-    Filling in the doors table is not enough. Pathfinder routes on the
-    navmesh, so an aperture only exists where the two rooms' triangles SHARE
-    its vertices. The walkway module is a bare rectangular strip whose long
-    edge has no vertices at the door positions, so without this the composed
-    model looks connected in the doors table while occupants cannot actually
-    step out of the train -- and a doors-table reachability check does not
-    notice.
+    # Near-edge verts reuse the wagons' aperture verts -- sharing them is what
+    # stitches the two navmeshes together.
+    near_lookup = {round(v_lo_x, 6): v for v_lo_x, _, v, _ in boarding}
+    near_lookup.update({round(v_hi_x, 6): v for _, v_hi_x, _, v in boarding})
 
-    The reference consist does exactly this: its walkway's long edge carries
-    the door aperture vertices in x order, each consecutive pair being either
-    an aperture or a wall, and the strip is fan-triangulated from the two far
-    corners.
-    """
-    wk_verts = sorted({v for t in out.navmesh[tri_start:]
-                       for v in (t.v1, t.v2, t.v3)})
-    ys = [out.verts[v].y for v in wk_verts]
-    y_near, y_far = min(ys), max(ys)
+    near_v: dict[float, int] = {}
+    far_v: dict[float, int] = {}
+    for x in chain_x:
+        existing = near_lookup.get(round(x, 6))
+        if existing is not None:
+            near_v[x] = existing
+        else:
+            near_v[x] = len(out.verts)
+            out.verts.append(Vert(x, near_y, level_z))
+        far_v[x] = len(out.verts)
+        out.verts.append(Vert(x, far_y, level_z))
 
-    near = [v for v in wk_verts if abs(out.verts[v].y - y_near) < tol]
-    far = [v for v in wk_verts if abs(out.verts[v].y - y_far) < tol]
-    if len(far) != 2:
-        raise AssemblyError(
-            f"Walkway far edge has {len(far)} verts, expected 2. The mesh is "
-            "not the simple strip this stitching assumes."
-        )
-    far.sort(key=lambda v: out.verts[v].x)
+    # ---- exit nodes, doors and apertures ---------------------------------
+    aperture_near = {frozenset((near_v[b1], near_v[b2]))
+                     for b1, b2, _, _ in boarding}
+    aperture_far: set[frozenset] = set()
+    side_v = far_v if params.exit_side == "far" else near_v
 
-    # Aperture vert pairs: the walkway's own doors plus the boarding doors,
-    # whose verts belong to the WAGON meshes -- sharing them is the stitch.
-    door_nodes = {d.node for d in connected}
-    door_nodes |= {d.node for d in out.doors
-                   if walkway_room in (d.room_a, d.room_b)}
-    apertures: set[frozenset] = set()
-    aperture_verts: set[int] = set()
-    for e in out.edges:
-        if e.door_node in door_nodes:
-            apertures.add(frozenset((e.v1, e.v2)))
-            aperture_verts.update((e.v1, e.v2))
+    for i, (e1, e2) in enumerate(exits, start=1):
+        name = f"EXIT{i}"
+        node = add_node(model.nodes[exit_local], name, i)
+        out.doors.append(Door(node=node, width=params.exit_width,
+                              room_a=walkway_room, room_b=None,
+                              rest=list(exit_door_tpl.rest)))
+        v1, v2 = side_v[e1], side_v[e2]
+        out.edges.append(Edge(kind="exit_door", door_node=node, v1=v1, v2=v2))
+        if params.exit_side == "far":
+            aperture_far.add(frozenset((v1, v2)))
+        else:
+            aperture_near.add(frozenset((v1, v2)))
 
-    drift = [abs(out.verts[v].y - y_near) for v in aperture_verts]
-    if drift and max(drift) > tol:
-        raise AssemblyError(
-            f"A boarding-door aperture sits {max(drift)*1000:.1f} mm off the "
-            f"walkway edge, above tolerance {tol*1000:.1f} mm."
-        )
+    # ---- walls, end caps and triangles -----------------------------------
+    for a, b in zip(chain_x, chain_x[1:]):
+        if frozenset((near_v[a], near_v[b])) not in aperture_near:
+            out.edges.append(Edge(kind="boundary", v1=near_v[a], v2=near_v[b]))
+        if frozenset((far_v[a], far_v[b])) not in aperture_far:
+            out.edges.append(Edge(kind="boundary", v1=far_v[a], v2=far_v[b]))
+    out.edges.append(Edge(kind="boundary", v1=near_v[lo], v2=far_v[lo]))
+    out.edges.append(Edge(kind="boundary", v1=near_v[hi], v2=far_v[hi]))
 
-    chain = sorted(set(near) | aperture_verts, key=lambda v: out.verts[v].x)
+    for a, b in zip(chain_x, chain_x[1:]):
+        out.navmesh.append(Tri(room=walkway_room, state="open",
+                               v1=near_v[a], v2=near_v[b], v3=far_v[b]))
+        out.navmesh.append(Tri(room=walkway_room, state="open",
+                               v1=near_v[a], v2=far_v[b], v3=far_v[a]))
 
-    # Rebuild the near-edge walls: drop the strip's original plain boundary
-    # edges along it, keep everything else (side walls, far wall, apertures).
-    chain_set = set(chain)
-    kept = [e for e in out.edges[edge_start:]
-            if e.door_node is not None
-            or not ({e.v1, e.v2} <= chain_set)]
-    walls = []
-    for a, b in zip(chain, chain[1:]):
-        if frozenset((a, b)) not in apertures:
-            walls.append(Edge(kind="boundary", v1=a, v2=b))
-    out.edges[edge_start:] = kept + walls
-
-    # Triangulate as a QUAD STRIP, not a fan.
-    #
-    # Fanning the whole 800 m strip from one corner makes every portal between
-    # adjacent triangles radiate from that single vertex. An occupant walking
-    # along the corridor then crosses portals that all point back at the fan
-    # centre, and the steering weaves from side to side -- measurably: a fan
-    # from the rear corner cost +55 % RSET and +103 m of travel per occupant
-    # against the hand-built consist.
-    #
-    # Mirroring each near-edge vertex onto the far edge turns the strip into
-    # quads whose portals are short and perpendicular to the direction of
-    # travel, which is what a corridor should look like to a navmesh.
-    y_far_val = out.verts[far[0]].y
-    far_chain = [far[0]]
-    for v in chain[1:-1]:
-        far_chain.append(len(out.verts))
-        out.verts.append(Vert(out.verts[v].x, y_far_val, out.verts[v].z))
-    far_chain.append(far[1])
-
-    tris = []
-    for i in range(len(chain) - 1):
-        a, b = chain[i], chain[i + 1]
-        c, d = far_chain[i], far_chain[i + 1]
-        tris.append(Tri(room=walkway_room, state="open", v1=a, v2=b, v3=d))
-        tris.append(Tri(room=walkway_room, state="open", v1=a, v2=d, v3=c))
-    out.navmesh[tri_start:] = tris
-
-    # The far wall is now segmented too; its single original edge is gone.
-    far_set = set(far_chain)
-    out.edges[edge_start:] = [
-        e for e in out.edges[edge_start:]
-        if e.door_node is not None or not ({e.v1, e.v2} <= far_set)
-    ] + [
-        Edge(kind="boundary", v1=a, v2=b)
-        for a, b in zip(far_chain, far_chain[1:])
-    ]
-
+    nearest = min(abs(x - train_lo) for x, _ in exits)
     logger.info(
-        "walkway mesh stitched: %d verts on the near edge (%d of them door "
-        "apertures), %d mirrored on the far edge, %d triangles, max drift "
-        "%.1f mm",
-        len(chain), len(aperture_verts), len(far_chain), len(tris),
-        max(drift) * 1000 if drift else 0.0,
+        "walkway generated: x=[%.1f, %.1f] (%.1f m), width %.2f m "
+        "(y %.4f -> %.4f), %d boarding doors",
+        lo, hi, hi - lo, params.width, near_y, far_y, len(boarding),
+    )
+    logger.info(
+        "  exits: %d x %.2f m on the %s edge, first at x=%.1f "
+        "(%.0f m before the nose at x=%.1f), step %.1f m",
+        len(exits), params.exit_width, params.exit_side, exits[0][0],
+        params.exit_first_offset, train_lo, params.exit_step,
+    )
+    logger.info(
+        "  nearest exit is %.1f m from the nose; %d verts per edge, "
+        "%d triangles", nearest, len(chain_x), 2 * (len(chain_x) - 1),
     )
 
 
@@ -1467,6 +1511,32 @@ def build_parser() -> argparse.ArgumentParser:
              "'none' to compose the train without an egress route.",
     )
     parser.add_argument(
+        "--walkway-width", type=float, default=None,
+        help="Walkway width in metres, measured AWAY from the train; the near "
+             "edge is fixed by the wagons' boarding doors.",
+    )
+    parser.add_argument(
+        "--exit-first-offset", type=float, default=None,
+        help="Distance from the leading wagon's nose to the first exit [m].",
+    )
+    parser.add_argument(
+        "--exit-step", type=float, default=None,
+        help="Spacing between consecutive exits [m].",
+    )
+    parser.add_argument(
+        "--exit-width", type=float, default=None,
+        help="Width of each exit aperture [m].",
+    )
+    parser.add_argument(
+        "--exit-count", type=int, default=None,
+        help="Number of exits; default is as many as it takes to pass the "
+             "rear of the train.",
+    )
+    parser.add_argument(
+        "--exit-side", default=None, choices=["far", "near"],
+        help="Which walkway edge the exits sit on.",
+    )
+    parser.add_argument(
         "--verify-against", type=Path, default=None,
         help="Compare the result to a known-good consist .txt.",
     )
@@ -1506,11 +1576,31 @@ def main(argv: list[str] | None = None) -> int:
             "of the train."
         )
 
+    walkway_params = None
+    if walkway_spec is not None:
+        try:
+            walkway_params = WalkwayParams.from_spec(walkway_spec)
+        except AssemblyError as exc:
+            logger.error("%s", exc)
+            return 1
+        for field, value in (
+            ("width", args.walkway_width),
+            ("exit_first_offset", args.exit_first_offset),
+            ("exit_step", args.exit_step),
+            ("exit_width", args.exit_width),
+            ("exit_count", args.exit_count),
+            ("exit_side", args.exit_side),
+        ):
+            if value is not None:
+                setattr(walkway_params, field, value)
+                logger.info("walkway %s overridden from CLI: %s", field, value)
+
     name = args.name or (args.output.stem if args.output else "consist")
     try:
         built = assemble(consist, catalogue, name=name, seed=args.seed,
                          token=token, tol=args.tol,
-                         walkway_spec=walkway_spec)
+                         walkway_spec=walkway_spec,
+                         walkway_params=walkway_params)
     except AssemblyError as exc:
         logger.error("%s", exc)
         return 1
