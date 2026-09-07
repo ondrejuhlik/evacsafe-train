@@ -654,7 +654,7 @@ class WalkwayParams:
     exit_step: float = 500.0
     exit_width: float = 3.0
     exit_count: int | None = None
-    exit_side: str = "far"
+    exit_side: str = "auto"
     margin: float = 20.0
 
     @classmethod
@@ -681,18 +681,38 @@ class WalkwayParams:
                 f"exit_step ({self.exit_step}) must exceed exit_width "
                 f"({self.exit_width}), otherwise consecutive exits overlap."
             )
-        if self.exit_side not in ("far", "near"):
+        if self.exit_side not in ("auto", "far", "near"):
             raise AssemblyError(
-                f"exit_side must be 'far' or 'near', got {self.exit_side!r}"
+                f"exit_side must be 'auto', 'far' or 'near', got "
+                f"{self.exit_side!r}"
             )
         if self.exit_count is not None and self.exit_count < 1:
             raise AssemblyError("exit_count must be >= 1 or null")
-        if self.exit_side == "far" and self.width < self.exit_width:
+        if self.exit_side != "near" and self.width < self.exit_width:
             logger.warning(
                 "exit_width %.2f m exceeds the walkway width %.2f m; the exit "
                 "aperture is wider than the corridor leading to it.",
                 self.exit_width, self.width,
             )
+
+
+def _template_exit_side(model: PathfinderModel, exit_node: int,
+                        near_y: float, tol: float) -> str:
+    """Which walkway edge the template module puts its exit on.
+
+    Read it rather than hard-code it: the side is a modelling decision the
+    author makes in Pathfinder, and it has already changed once. Detecting it
+    means moving the exit in the model is enough -- no code edit follows.
+    """
+    for e in model.edges:
+        if e.door_node != exit_node:
+            continue
+        y = model.verts[e.v1].y
+        return "near" if abs(y - near_y) <= tol else "far"
+    logger.warning(
+        "Template exit has no edge; defaulting to the far edge."
+    )
+    return "far"
 
 
 def _exit_positions(params: WalkwayParams, train_lo: float,
@@ -769,6 +789,11 @@ def _attach_walkway(out: PathfinderModel, walkway: WagonModule, spec: dict,
     near_y = min(v.y for v in model.verts)
     level_z = min(v.z for v in model.verts)
     far_y = near_y + params.width
+
+    if params.exit_side == "auto":
+        params.exit_side = _template_exit_side(model, exit_local, near_y, tol)
+        logger.info("exit_side auto -> %r (podle modulu lavky)",
+                    params.exit_side)
     disp_map = lookup_maps["[nodedisp]"][n_wagons]
 
     def add_node(tpl: Node, name: str, index: int) -> int:
@@ -1405,7 +1430,9 @@ def _iface_edges(model: PathfinderModel) -> set:
 
 
 def verify_against(built: PathfinderModel, reference: Path,
-                   tol: float = 5e-2) -> tuple[list[str], list[str]]:
+                   tol: float = 5e-2,
+                   parametric_rooms: set[str] | None = None
+                   ) -> tuple[list[str], list[str]]:
     """Compare a composed consist to a hand-built one.
 
     Returns ``(failures, notes)``. Ids and absolute placement legitimately
@@ -1442,10 +1469,20 @@ def verify_against(built: PathfinderModel, reference: Path,
         )
 
     # Room-by-room length: catches a wrong x offset, which would otherwise
-    # only show up as a distorted navmesh.
+    # only show up as a distorted navmesh. Rooms whose extent is a PARAMETER
+    # are excluded -- the walkway's length follows from exit spacing and
+    # margin, so holding it against the reference's fixed 800 m would fail a
+    # correct model. Its length is reported as a note instead.
+    parametric_rooms = parametric_rooms or set()
     bl, rl = _room_lengths(built), _room_lengths(ref)
     for name in sorted(set(bl) & set(rl)):
         if abs(bl[name] - rl[name]) > tol:
+            if name in parametric_rooms:
+                notes.append(
+                    f"delka mistnosti {name!r} je parametr: slozeno="
+                    f"{bl[name]:.1f} m, reference {rl[name]:.1f} m"
+                )
+                continue
             failures.append(
                 f"delka mistnosti {name!r}: slozeno={bl[name]:.4f} "
                 f"reference={rl[name]:.4f}"
@@ -1533,7 +1570,7 @@ def build_parser() -> argparse.ArgumentParser:
              "rear of the train.",
     )
     parser.add_argument(
-        "--exit-side", default=None, choices=["far", "near"],
+        "--exit-side", default=None, choices=["auto", "far", "near"],
         help="Which walkway edge the exits sit on.",
     )
     parser.add_argument(
@@ -1620,8 +1657,12 @@ def main(argv: list[str] | None = None) -> int:
         logger.info("Integritni kontrola prosla.")
 
     if args.verify_against:
+        parametric = set()
+        if walkway_spec:
+            parametric.add(walkway_spec.get("room", "LAVKA"))
         failures, notes = verify_against(built, args.verify_against,
-                                         tol=args.tol * 5)
+                                         tol=args.tol * 5,
+                                         parametric_rooms=parametric)
         for note in notes:
             logger.info("  poznamka: %s", note)
         if failures:

@@ -141,15 +141,19 @@ walkway:
       exit_count: null
 
       # Na ktere hrane pasu exity lezi.
-      #   far  - vzdalenejsi hrana, tedy od koleje. Fyzikalne
-      #          spravne (utekova cesta vede od vlaku) a hlavne se
-      #          nemuze potkat s nastupnimi dvermi.
-      #   near - blizsi hrana, jak to ma modul ICE3neo_lavka. Pri
-      #          malem exit_step muze kolidovat s nastupnimi dvermi;
-      #          skript to detekuje a skonci chybou.
-      # POZOR: vychozi 'far' je ODCHYLKA od rucniho modelu, kde
-      # EXIT1 lezi na blizsi hrane (y = 1,0678).
-      exit_side: far
+      #   auto - PREVEZMI ze modulu lavky. Strana je modelarske
+      #          rozhodnuti, ktere se dela v Pathfinderu, a uz se
+      #          jednou zmenilo; detekce znamena, ze presun exitu v
+      #          modelu staci a kod se nemeni.
+      #   far  - vynut vzdalenejsi hranu (od koleje)
+      #   near - vynut blizsi hranu (u vlaku). Jsou tam i nastupni
+      #          dvere, takze pri malem exit_step muze dojit ke
+      #          kolizi; skript ji detekuje a skonci chybou s
+      #          uvedenim obou intervalu.
+      #
+      # Modul ICE3neo_lavka ma exit na VZDALENEJSI hrane
+      # (y = 2,2678), takze 'auto' vyjde na 'far'.
+      exit_side: auto
 
       # Kolik pasu pridat za nejvzdalenejsi prvek na obou koncich.
       margin: 20.0
