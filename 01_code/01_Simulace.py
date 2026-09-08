@@ -10,15 +10,21 @@ so this script never carries bounds of its own.
 
 Sampled here
 ------------
-WidthWalkway       walkway width, growing away from the train
-WidthStationExit   width of each emergency exit aperture
-ExitStep           spacing of the regular grid of exits along the tunnel
-ExitPhaseRatio     where the train stops within that grid, as a fraction
-CountWagons        consist length, and which wagon types make it up
+WidthWalkway         walkway width, growing away from the train
+WidthStationExit     width of each emergency exit aperture
+DistExitAhead        distance from the nose to the exit ahead
+DistExitBehind       distance from the rear to the exit behind
+ExitAheadAvailable   whether that exit is usable (0/1)
+ExitBehindAvailable  ditto behind
+CountWagons          consist length, and which wagon types make it up
 
-DistExitAhead, DistExitBehind and DistToStation are NOT sampled -- they are
-derived from the step and the phase and recorded per scenario in the
-manifest, because those are the distances the model has to learn from.
+Only two exits are modelled, one each way, and at most one may be shut --
+both shut would trap everyone. Availability is drawn so that the
+single-exit case, the expected worst case, gets a deliberate share of the
+scenarios rather than turning up by accident.
+
+DistToStation is derived, not sampled: it is the nearest USABLE exit, so it
+depends on availability as well as distance.
 
 The first two vary the pair that decides which bottleneck binds: a wide exit
 on a narrow walkway is never the constraint, and vice versa. That interaction
@@ -66,9 +72,15 @@ SCRIPT = "01_Simulace.py"
 WALKWAY_VARS = {
     "WidthWalkway": "width",
     "WidthStationExit": "exit_width",
-    "ExitStep": "exit_step",
-    "ExitPhaseRatio": "exit_phase_ratio",
+    "DistExitAhead": "dist_exit_ahead",
+    "DistExitBehind": "dist_exit_behind",
 }
+
+#: Share of scenarios in which one exit is shut. CONTEXT.md 5.2 asks for
+#: congested strata to be planned from the start rather than patched in
+#: later, and a single usable exit is the congested case: the whole consist
+#: leaves one way.
+P_ONE_EXIT_BLOCKED = 0.3
 
 
 def feature_ranges(names) -> dict[str, tuple[float, float, str]]:
@@ -213,6 +225,14 @@ def main(argv=None) -> int:
         for name, field in WALKWAY_VARS.items():
             setattr(params, field, drawn[name])
 
+        blocked = None
+        if param_rng.random() < P_ONE_EXIT_BLOCKED:
+            blocked = "ahead" if param_rng.random() < 0.5 else "behind"
+            params.exit_ahead_available = blocked != "ahead"
+            params.exit_behind_available = blocked != "behind"
+        drawn["ExitAheadAvailable"] = float(params.exit_ahead_available)
+        drawn["ExitBehindAvailable"] = float(params.exit_behind_available)
+
         row = {
             "Scenario": scenario,
             "Consist": "+".join(consist),
@@ -242,20 +262,20 @@ def main(argv=None) -> int:
             d = model.exit_distances
             rows.append({
                 **row,
-                "DistExitAhead": round(d.get("ahead", float("nan")), 3),
-                "DistExitBehind": round(d.get("behind", float("nan")), 3),
-                "DistToStation": round(d.get("nearest", float("nan")), 3),
-                "ExitsAlongsideTrain": int(d.get("alongside", 0)),
+                "DistToStation": round(d.get("nearest_usable", float("nan")), 3),
+                "CountExitsAvailable": int(d.get("count_available", 0)),
                 "status": "ok",
                 "model": str(target),
             })
             logger.info(
-                "scenar %d: %s, lavka %.2f m, exit %.2f m, krok %.0f m, "
-                "faze %.2f -> vpred %.0f m / vzad %.0f m -> %s",
+                "scenar %d: %s, lavka %.2f m, exit %.2f m, vpred %.0f m / "
+                "vzad %.0f m, %s -> nejblizsi pouzitelny %.0f m -> %s",
                 scenario, "+".join(consist), drawn["WidthWalkway"],
-                drawn["WidthStationExit"], drawn["ExitStep"],
-                drawn["ExitPhaseRatio"], d.get("ahead", float("nan")),
-                d.get("behind", float("nan")), target.name,
+                drawn["WidthStationExit"], drawn["DistExitAhead"],
+                drawn["DistExitBehind"],
+                "oba dostupne" if blocked is None
+                else f"ZAVRENY {blocked}",
+                d.get("nearest_usable", float("nan")), target.name,
             )
         except AssemblyError as exc:
             failures += 1

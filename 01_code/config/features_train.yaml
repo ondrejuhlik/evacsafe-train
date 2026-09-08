@@ -198,48 +198,55 @@ egress_target:
       OD VLAKU - blizsi hrana je dana nastupnimi dvermi vozu a nehybe se.
       U 167 osob je 1,2 m pas dominantni hrdlo: chuze na 1 km trvala
       5458 s, tedy prumerna rychlost 0,26 m/s.
-  - name: ExitStep
+  - name: DistExitAhead
     unit: "m"
     kind: scenario_param
-    range: [35.0, 500.0]
-    sampling: log_uniform
-    source: >
-      Horni hranice: TSI SRT (EU 1303/2014) - max. vzdalenost do bezpecneho
-      prostoru. TODO overit, zda norma udava rozestup 1000 m (z ceho vyplyva
-      chuze max 500 m) - pak je strop 500 m na KROKU dvojnasobne
-      konzervativni.
-      Dolni hranice 35 m je MERENA, ne normativni: pod ni pridavani exitu
-      RSET uz nezmensuje (viz note).
-    sampling_note: >
-      log_uniform, protoze odezva RSET je silne nelinearni. Merena odezva
-      (16 vozu / 391,7 m, 1155 osob, lavka 1,20 m, faze 0,5, JEDEN run na
-      bod):
-        krok  exitu  pouzito   RSET
-          10    239       21   270,7 s
-          20    120       15   226,1 s
-          35     68        9   225,3 s   <- saturace zdola
-          50     48        6   296,4 s
-         100     24        3   408,1 s
-         200     12        2   537,4 s
-         400      5        2   539,7 s   <- saturace shora
-      Informativni pasmo je 35-200 m; tam krok rozhoduje o polovine RSET
-      (537 -> 296 s). Nad 200 m je parametr inertni, protoze se pouzivaji
-      vzdy jen 2 exity a vazajicim hrdlem je propustnost lavky, ne
-      vzdalenost. Uniformni vzorkovani by 54 % scenaru utratilo nad 250 m,
-      kde nic nemeni; log_uniform da 74 % pod 250 m.
-      POZOR: jeden run na bod. Tunelovy projekt pouzival 30 runu na scenar
-      s Ronchi konvergenci (1 % mean / 10 % std), takze rozdil 226,1 vs
-      225,3 s je pod rozlisenim a i 10 vs 20 m chce zopakovat.
+    range: [0.0, 500.0]
+    source: "TSI SRT (EU 1303/2014) - max. vzdalenost do bezpecneho prostoru"
     note: >
-      Krok mrize nouzovych vychodu podel tunelu. Exity lezi na
-      pravidelne mrizi po cele delce lavky; kde v ni souprava stoji,
-      urcuje ExitPhaseRatio.
-      Pri pravidelne mrizi je nejhorsi chuze k exitu polovina kroku,
-      takze strop 500 m na kroku je proti TSI konzervativni.
-      POZOR na drivejsi navrh: kdyz se nejblizsi exit kotvil symetricky
-      na zadanou vzdalenost, byl tento parametr strukturalne MRTVY -
-      scenar 2006 vygeneroval 32 exitu a provoz pouzil dva. Vliv ma az
-      ve spojeni s fazovanou mrizi.
+      Vzdalenost od nosu celniho vozu k prvnimu nouzovemu vychodu PRED
+      soupravou. Nezavisla na DistExitBehind, takze scenar muze byt
+      asymetricky - to je zdroj rozdilu mezi predni a zadni casti vlaku.
+
+      MODELUJI SE JEN DVA EXITY (prvni kazdym smerem). MERENA VYHRADA:
+      predpoklad, ze na dalsich nezalezi, plati pri sirokych rozestupech,
+      ale ne pri uzkych. Sweep pravidelne mrize na 16vozove souprave
+      (1155 osob, lavka 1,20 m) dal pocet apertur, ktere skutecne nesly
+      osoby:
+        rozestup 400 m ->  2      rozestup  50 m ->  6
+        rozestup 200 m ->  2      rozestup  35 m ->  9
+        rozestup 100 m ->  3      rozestup  10 m -> 21
+      V pasmu 35-100 m tedy dva exity fyziku meni a RSET bude vychazet
+      pesimisticky. Bud to prijmout jako konzervativni predpoklad, nebo
+      pasmo pod ~100 m z rozsahu vynechat.
+  - name: DistExitBehind
+    unit: "m"
+    kind: scenario_param
+    range: [0.0, 500.0]
+    source: "TSI SRT (EU 1303/2014) - max. vzdalenost do bezpecneho prostoru"
+    note: "Vzdalenost od zadi k prvnimu nouzovemu vychodu ZA soupravou."
+  - name: ExitAheadAvailable
+    unit: "-"
+    kind: scenario_param
+    range: [0, 1]
+    source: "scenarova variace - blokace vychodu (kour, zavaleni, porucha)"
+    note: >
+      0 = vychod pred soupravou je nedostupny. Realizuje se udalosti
+      close_door v t=0, takze geometrie zustava identicka a lisi se jen
+      to, co osoby smi pouzit. Oba vychody naraz nedostupne byt nesmi.
+  - name: ExitBehindAvailable
+    unit: "-"
+    kind: scenario_param
+    range: [0, 1]
+    source: "scenarova variace - blokace vychodu"
+    note: "0 = vychod za soupravou je nedostupny."
+  - name: CountExitsAvailable
+    unit: "-"
+    kind: derived
+    formula: "ExitAheadAvailable + ExitBehindAvailable"
+    note: >
+      1 nebo 2. Pri 1 se cela souprava evakuuje jednim smerem, coz je
+      ocekavany worst-case rezim katalogu pozadavku.
   - name: HeightWalkwayToTOR
     unit: "m"
     kind: scenario_param
@@ -264,45 +271,16 @@ egress_target:
       Vyskovy rozdil podlaha -> cilova plocha. Pro train_exterior_only
       az ~1,25 m (seskok), pro direct_to_station ~0,5 m, pro
       adjacent_wagon 0. Vstup do EgressStepTime.
-  - name: ExitPhaseRatio
-    unit: "-"
-    kind: scenario_param
-    range: [0.0, 0.999]
-    source: "poloha soupravy v mrizi pricnych propojek; bez normy"
-    note: >
-      Kde souprava stoji v mrizi nouzovych vychodu, jako podil kroku.
-      Jedna apertura lezi ExitPhaseRatio * ExitStep pred nosem.
-      Toto je vzorkovaci knoflik; do modelu patri az odvozene
-      DistExitAhead / DistExitBehind, ktere z nej a z ExitStep plynou.
-      Fazovani (misto symetrickeho kotveni na zadanou vzdalenost) je
-      jediny zpusob, jak ExitStep neni mrtvy parametr - viz jeho note.
-  - name: DistExitAhead
-    unit: "m"
-    kind: derived
-    formula: "ExitPhaseRatio * ExitStep"
-    note: >
-      Vzdalenost od nosu celniho vozu k nejblizsi aperture PRED nim.
-  - name: DistExitBehind
-    unit: "m"
-    kind: derived
-    formula: "ExitStep - ((LenTrain + DistExitAhead) mod ExitStep)"
-    note: >
-      Vzdalenost od zadi k nejblizsi aperture ZA soupravou. Lisi se od
-      DistExitAhead, protoze mriz je fazovana a souprava ma delku - to
-      je zdroj asymetrie mezi predni a zadni casti vlaku.
   - name: DistToStation
     unit: "m"
     kind: derived
-    formula: "min(DistExitAhead, DistExitBehind), nebo 0 lezi-li apertura vedle soupravy"
+    formula: "min(DistExitAhead, DistExitBehind) pres DOSTUPNE vychody"
     note: >
-      Vzdalenost k nejblizsimu vychodu. ODVOZENA, ne zadavana: pri
-      fazovane mrizi vyplyva z ExitStep a ExitPhaseRatio. Merenim
-      potvrzeno, ze se pouzije jen nejblizsi vychod v kazdem smeru
-      (scenar s 32 exity pouzil dva), takze prave tato hodnota ridi
-      evakuaci a musi byt v datasetu.
-      Pri kroku mensim, nez je delka soupravy, muze apertura padnout
-      vedle vlaku a hodnota je pak nulova - fyzikalne spravne, vlak
-      muze stat u pricne propojky.
+      Vzdalenost k nejblizsimu POUZITELNEMU vychodu. Odvozena, protoze
+      zalezi i na dostupnosti: je-li vychod pred soupravou zavreny,
+      nejblizsi pouzitelny je ten za ni, i kdyby byl dal.
+      Merenim potvrzeno, ze rozhoduje prave nejblizsi pouzitelny vychod
+      (scenar s 32 aperturami pouzil dve).
   - name: WidthStationExit
     unit: "m"
     kind: scenario_param

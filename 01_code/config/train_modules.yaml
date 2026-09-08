@@ -130,41 +130,39 @@ walkway:
       # vzdalenejsi hrany. Modul ma 1,200 m.
       width: 1.20
 
-      # KROK MRIZE nouzovych vychodu. Exity lezi na pravidelne mrizi
-      # po cele delce lavky, jako pricne propojky ve skutecnem tunelu.
+      # MODELUJI SE PRESNE DVA EXITY: prvni pred nosem a prvni za zadi.
+      # Nic dalsiho, protoze osoby jdou nejblizsi cestou a apertury za
+      # prvni pri realistickych rozestupech zadny provoz nenesly.
       #
-      # STROP 500 m dle TSI SRT (EU 1303/2014). Pri pravidelne mrizi je
-      # nejhorsi chuze k exitu polovina kroku, takze strop na kroku je
-      # konzervativni - zamerne, protoze uzivatel ho zadal takto.
-      exit_step: 500.0
+      # Vzdalenosti jsou nezavisle, takze nemusi byt symetricke. Strop
+      # 500 m dle TSI SRT (EU 1303/2014) plati na obe.
+      dist_exit_ahead: 250.0
+      dist_exit_behind: 250.0
 
-      # FAZE: kde v te mrizi souprava stoji, jako podil kroku v [0, 1).
-      # Jedna apertura lezi prave exit_phase_ratio x exit_step pred
-      # nosem.
+      # Dostupnost. Nedostupny exit se PRESTO POSTAVI a zavre se udalosti
+      # close_door v t=0 - stejny mechanismus, jakym moduly resi dvere na
+      # kolejiste. Geometrie je tim mezi dostupnou a nedostupnou variantou
+      # tehoz scenare IDENTICKA a lisi se jen to, co osoby smi pouzit;
+      # v souhrnu se to pozna podle Total_Use == 0 (CONTEXT.md 5.3).
       #
-      # Proc faze a ne prima vzdalenost: predchozi verze kotvila
-      # nejblizsi exit symetricky na zadanou vzdalenost v kazdem smeru,
-      # cimz byl exit_step strukturalne MRTVY - jeden scenar vygeneroval
-      # 32 exitu a provoz pouzil presne dva, protoze ty dva nejblizsi
-      # byly vzdy v zadane vzdalenosti bez ohledu na krok. S fazovanou
-      # mrizi se vzdalenost dopredu a dozadu LISI a krok na vysledek
-      # skutecne pusobi.
-      #
-      # Dusledkem je, ze apertura muze padnout vedle soupravy. To je
-      # fyzikalne spravne (vlak muze stat u pricne propojky) a znamena,
-      # ze nejblizsi vzdalenost muze byt skoro nulova. Realizovane
-      # vzdalenosti se loguji a patri do datasetu jako DistExitAhead /
-      # DistExitBehind / DistToStation.
-      exit_phase_ratio: 0.5
+      # Oba naraz nedostupne byt nesmi - nikdo by tunel neopustil, skript
+      # to odmitne.
+      exit_ahead_available: true
+      exit_behind_available: true
+
+      # MERENA VYHRADA k omezeni na dva exity: predpoklad "zalezi jen na
+      # prvnim exitu kazdym smerem" plati pri sirokych rozestupech, ale
+      # NE pri uzkych. Sweep mrize na 16vozove souprave (1155 osob, lavka
+      # 1,20 m) dal pocet apertur, ktere skutecne nesly osoby:
+      #   rozestup 400 m ->  2      rozestup  50 m ->  6
+      #   rozestup 200 m ->  2      rozestup  35 m ->  9
+      #   rozestup 100 m ->  3      rozestup  10 m -> 21
+      # V pasmu 35-100 m tedy dva exity fyziku meni. Viz note u
+      # DistExitAhead ve features_train.yaml.
 
       # Sirka apertury jednoho exitu. Modul ma 3,0 m.
       exit_width: 3.0
 
-      # POCET EXITU SE NEZADAVA - vyplyva z delky pasu v danem smeru,
-      # vzdalenosti k nejblizsimu exitu a kroku, a pocita se pro kazdy
-      # smer zvlast. max_exits je nepovinny strop NA SMER; null = zapln
-      # pas.
-      max_exits: null
 
       # Na ktere hrane pasu exity lezi.
       #   auto - PREVEZMI ze modulu lavky. Strana je modelarske
