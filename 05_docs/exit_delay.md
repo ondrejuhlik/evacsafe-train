@@ -229,25 +229,47 @@ sklonu 2,6 s/m z Fridolf et al. (2014). Je to **extrapolace, ne měření** —
 jediný stejno-setupový pár dvou výšek v literatuře, přenesený
 z malorozměrné laboratoře na plnorozměrný vlak.
 
-### 4.2 Jiný mechanismus: seskok na terén vs. rampa
+### 4.2 Jaký mechanismus model vlastně používá
 
-Experiment typu 2 byl **volný seskok na terén** bez jakékoli pomůcky.
-Náš pilotní model má mezi podlahou a lávkou **rampu**: místnost
-`ICE3neo_2trida_celo_up_ramp` je dlouhá 0,9 m a překonává 1,0 m, tedy sklon
-**48°**. To není ani experimentální 22° schůdek, ani volný seskok — je to
-geometrie, kterou publikace nepokrývá.
+Experiment typu 2 byl **volný seskok na terén** bez pomůcky. Pilotní model
+řeší výškový rozdíl jinak, ale **konzistentně se seskokem** — ne rampou, jak
+jsem původně tvrdil. Ověřeno po trojúhelnících navmesh:
 
-Doporučení: rozhodnout, co model má představovat.
+| místnost | sklon | z | role |
+|---|---|---|---|
+| `..._up_ramp` | **90°** | 0,5 → 1,5 | samotný výškový rozdíl, ne pochozí rampa |
+| `..._VYSTUP` | 0° | 0,5 | zdržení při sestupu, na úrovni lávky |
 
-- Má-li to být **seskok na lávku**, jsou hodnoty z Tabulky 11 správný
-  podklad, ale rampa by se měla nahradit stupněm o dané výšce.
-- Má-li to být **schůdek nebo výsuvný stupátko**, patří sem hodnoty pro
-  typ 1 (schůdky 22°), kde publikace naopak žádné dodatečné zpoždění
-  nezaváděla — *„exiting to a platform or using stairs can be simulated
-  using standard Pathfinder tools"*.
+Jméno `up_ramp` je zavádějící — oba trojúhelníky jsou **svislé**. Je to
+propojení mezi podlahou a úrovní lávky, ne plocha, po které se chodí.
+Výškový rozdíl je tedy zastoupen **dobou zdržení v `VYSTUP`**, což je přesně
+ta veličina, kterou tento dokument kvantifikuje.
 
-Sklon 48 ° je fyzikálně na hranici chůze a stojí za revizi bez ohledu na
-zpoždění.
+> **Oprava:** dřívější verze tohoto dokumentu uváděla sklon 48° a
+> doporučovala rampu revidovat. Ta hodnota vznikla z obálky místnosti
+> (1,0 m převýšení na 0,9 m rozsahu x), ale 0,9 m je **šířka** té svislé
+> plochy, ne vodorovný běh. Doporučení bylo bezpředmětné.
+
+#### `VYSTUP` na úrovni lávky je záměr, ne nedodělek
+
+Místnost `VYSTUP` je umístěná na úrovni lávky (z = 0,5) a s lávkou se stýká
+přesně na y = 1,0678:
+
+```
+VYSTUP:  y = 0,9173 .. 1,0678    hloubka 0,1505 m
+LAVKA:   y = 1,0678 .. 2,2678
+```
+
+Hloubka 0,15 m je **menší než průměr agenta** (0,457 m u dospělého), takže
+agent stojící ve `VYSTUP` do místnosti nevejde a nutně **přesahuje na
+lávku** — až 0,229 m z její 1,20 m šířky, tedy blokuje ~19 % průřezu.
+
+Tím je sestupující osoba zároveň **překážkou pro ostatní**, což odpovídá
+realitě: člověk slézající na úzkou lávku ji skutečně blokuje. Obstrukce je
+tedy řešená **geometricky**, nikoli parametrem.
+
+To nezávisle potvrzuje závěr sekce 3: kapacitu stupně zavádět netřeba,
+protože omezení průchodnosti drží geometrie a steering.
 
 ### 4.3 Kalibrace je známě optimistická
 

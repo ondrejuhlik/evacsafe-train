@@ -118,6 +118,41 @@ def pathfinder_console() -> tuple[Path, str]:
     return Path(exe), mainclass
 
 
+def count_parked_occupants(model_path: Path) -> int:
+    """Count occupants whose behaviour can never reach an exit.
+
+    Wheelchair occupants are deliberately parked in place -- assisted
+    evacuation is out of scope, so they wait out the run rather than walk to
+    an exit at ambulant speed. That makes "Did not Complete" a number to be
+    read against an expectation, not a defect on its own.
+
+    Derived from the model file rather than passed in by the assembler, so
+    the check also holds for a file edited in the Pathfinder GUI.
+    """
+    text = model_path.read_text(encoding="utf-8", errors="replace")
+    beh = re.search(r"(?ms)^\[behaviors\]\n(.*?)(?=^\[)", text)
+    if not beh:
+        return 0
+    parked_idx = set()
+    for row in beh.group(1).splitlines():
+        m = re.match(r"\s*(\d+):\s*(.*)", row)
+        if not m:
+            continue
+        if "goto exit" not in m.group(2):
+            parked_idx.add(int(m.group(1)))
+    if not parked_idx:
+        return 0
+    occ = re.search(r"(?ms)^\[occupants\]\n(.*?)(?=^\[)", text)
+    if not occ:
+        return 0
+    n = 0
+    for row in occ.group(1).splitlines():
+        m = re.search(r'"behavior":(\d+)', row)
+        if m and int(m.group(1)) in parked_idx:
+            n += 1
+    return n
+
+
 def run_simulation(model_path: Path, workdir: Path, timeout: int,
                    max_time: float | None = None) -> Path:
     """Copy the model into its own directory and run the solver there.
@@ -385,12 +420,27 @@ def validate(model_path: Path, workdir: Path, timeout: int,
     remaining = summary.get("did_not_complete")
     if remaining is None:
         remaining = summary.get("remaining") or 0
-    if remaining:
+    parked = count_parked_occupants(model_path)
+    unexpected = remaining - parked
+    if parked and remaining < parked:
+        problems.append(
+            f"{parked} osob ma neevakuacni behavior, ale neevakuovalo jen "
+            f"{remaining} - parkovani se neuplatnilo, zkontroluj prirazeni "
+            "behavioru profilu OOSPO"
+        )
+    if unexpected > 0:
         # Distinguish a broken model from a scenario that simply needs longer
         # than max_time. Both leave occupants inside, but only the first is a
         # composition defect -- and for the training pipeline the difference
         # is critical: a truncated run yields a CENSORED RSET, which looks
         # like a valid number and would quietly poison the dataset.
+        #
+        # Parked occupants do NOT blunt this test, measured: the solver ends
+        # once no occupant can make further progress, and an occupant whose
+        # behaviour has run out does not keep it alive. A 3-wagon consist with
+        # 2 parked occupants ended at 424.7 s under max_time of both 900 and
+        # 3600 s, at identical wall clock. So reaching max_time still means
+        # truncation, and only the count needs the parked ones discounted.
         reached = summary.get("occupants", 0) - remaining
         sim_end = summary.get("sim_end") or 0.0
         hit_limit = bool(max_time) and sim_end >= max_time * 0.99
@@ -402,9 +452,11 @@ def validate(model_path: Path, workdir: Path, timeout: int,
             "beh skoncil driv nez na max_time, takze osoby jsou uvizle - "
             "to uz je zavada geometrie."
         )
+        expl = f" (nad {parked} zamerne neevakuujicich)" if parked else ""
         problems.append(
-            f"{remaining} z {summary.get('occupants')} osob neevakuovalo "
-            f"({reached} proslo, simulace skoncila v {sim_end:.0f} s); {detail}"
+            f"{unexpected} z {summary.get('occupants')} osob neevakuovalo"
+            f"{expl} ({reached} proslo, simulace skoncila v {sim_end:.0f} s); "
+            f"{detail}"
         )
     if summary.get("occupants") != ref["n"]:
         problems.append(
@@ -446,7 +498,11 @@ def validate(model_path: Path, workdir: Path, timeout: int,
                 "n": n_kept,
                 "detour_avg": t_travel["avg"] / thin_ref["avg"],
                 "detour_max": t_travel["max"] / thin_ref["max"],
-                "not_completed": thin_summary.get("did_not_complete") or 0,
+                "not_completed": max(
+                    0,
+                    (thin_summary.get("did_not_complete") or 0)
+                    - count_parked_occupants(thin_path),
+                ),
             }
             if free["not_completed"]:
                 problems.append(
@@ -499,7 +555,8 @@ def validate(model_path: Path, workdir: Path, timeout: int,
         "free_flow": free,
         "max_time": max_time,
         "sim_end": summary.get("sim_end"),
-        "not_completed": remaining,
+        "not_completed": unexpected, "parked": parked,
+        "remaining": remaining,
         "RSET": comp["max"], "completion_avg": comp["avg"],
         "travel_avg": travel["avg"], "travel_max": travel["max"],
         "ref_avg": ref["avg"], "ref_max": ref["max"],
@@ -517,9 +574,16 @@ def report(label: str, metrics: dict) -> None:
     censored = bool(metrics.get("not_completed"))
     logger.info("  RSET                %.1f s%s", metrics["RSET"],
                 "  (NENI RSET - jen max pres dokoncene)" if censored else "")
+    if metrics.get("parked"):
+        # Expected, so it is stated as a fact about the model rather than as
+        # a caveat on the RSET: these occupants are not part of the evacuating
+        # population and their absence from the completion stats is correct.
+        logger.info("  parkovano           %d osob (OOSPO, ceka do konce, "
+                    "vyrazeny ze souhrnnych tabulek solverem)",
+                    metrics["parked"])
     if metrics.get("not_completed"):
-        logger.info("  neevakuovalo        %d osob (max_time %.0f s)",
-                    metrics["not_completed"], metrics.get("max_time", 0))
+        logger.info("  neevakuovalo       +%d osob nad parkovanymi",
+                    metrics["not_completed"])
     logger.info("  prumerny cas        %.1f s", metrics["completion_avg"])
     logger.info("  usla draha  prum    %.1f m  (referencni %.1f m)",
                 metrics["travel_avg"], metrics["ref_avg"])

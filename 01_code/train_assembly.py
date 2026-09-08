@@ -622,6 +622,7 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
     _normalise_door_edge_kinds(out)
     _renumber_node_f2(out)
     _rebuild_behaviour(out, modules[0])
+    out.parked_occupants = _park_wheelchair_occupants(out)
     _rebuild_param(out, name)
     _rebuild_hierarchy(out, modules[0])
 
@@ -1490,6 +1491,57 @@ def _rebuild_behaviour(out: PathfinderModel, template: WagonModule) -> None:
     out.raw["[behaviors]"] = [f"{i}: {r}" for i, r in enumerate(rewritten)]
     logger.info("[behaviors] goto room -> %d exit rooms: %s",
                 len(exits), room_list)
+
+
+# Profile name marking occupants who are not modelled as self-evacuating.
+# Assisted evacuation is deliberately out of scope, so these occupants stay
+# put for the whole run instead of walking to an exit at ambulant speed --
+# which is what happened while they shared behaviour 0, and was physically
+# impossible (78.8-115.8 s against a 267.7 s population average).
+WHEELCHAIR_PROFILE = "OOSPO"
+
+# Existing distribution index holding a 0 s constant, reused as the wait
+# length. The wait itself does not need to be long: the behaviour has no
+# goto after it, so once it ends the occupant simply has nothing left to do
+# and remains in place until max_time.
+ZERO_TIME_DIST = 4
+
+
+def _park_wheelchair_occupants(out: PathfinderModel) -> int:
+    """Give wheelchair occupants a behaviour that never reaches an exit.
+
+    Returns the number of occupants parked, which the caller records so the
+    validator can tell deliberate non-completion from a geometry defect.
+
+    Must run after _rebuild_behaviour, which overwrites raw["[behaviors]"].
+    """
+    prof_rows = out.lookup("[profiles]")
+    target = None
+    for i, row in enumerate(prof_rows):
+        if f'"OccProfile.NAME":"{WHEELCHAIR_PROFILE}"' in row.replace(" ", ""):
+            target = i
+            break
+    if target is None:
+        logger.info("no %r profile present; no occupants parked",
+                    WHEELCHAIR_PROFILE)
+        return 0
+
+    behaviours = out.lookup("[behaviors]")
+    wait_idx = len(behaviours)
+    behaviours = list(behaviours) + [
+        '{"name":"OOSPO wait in place",'
+        f'"script":"wait mode AVOID curve {ZERO_TIME_DIST}"}}'
+    ]
+    out.raw["[behaviors]"] = [f"{i}: {r}" for i, r in enumerate(behaviours)]
+
+    parked = 0
+    for occ in out.occupants:
+        if occ.data.get("profile") == target:
+            occ.data["behavior"] = wait_idx
+            parked += 1
+    logger.info("parked %d occupant(s) of profile %d (%s) on behaviour %d",
+                parked, target, WHEELCHAIR_PROFILE, wait_idx)
+    return parked
 
 
 def _rebuild_param(out: PathfinderModel, name: str) -> None:

@@ -175,6 +175,10 @@ class PathfinderModel:
         #: are dataset features, not geometry, so they ride along rather than
         #: being re-derived from the file.
         self.exit_distances: dict[str, float] = {}
+        # Occupants deliberately given a non-evacuating behaviour, so
+        # that "Did not Complete" can be read against an expectation
+        # instead of being taken for a geometry defect.
+        self.parked_occupants: int = 0
 
     # -- reading ----------------------------------------------------------
 

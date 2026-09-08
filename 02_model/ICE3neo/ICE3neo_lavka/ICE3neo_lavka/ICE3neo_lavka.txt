@@ -1,0 +1,112 @@
+[version]
+19
+
+[param]
+scenario "Default"
+show_vis 0
+
+dt_init      0.025
+max_time     3600.0
+dt_csv_data  1.0
+dt_vis       0.25
+dt_wall_meta 0.5
+dt_snapshot  120.0
+
+reactive_steering 1
+inertia           1
+handle_collisions 1
+vel_from_density  0
+density_max       1.88
+
+path_cleanup                    IF_NECESSARY
+specific_flowrate_max           Infinity
+attr_default_idle_time          900.0
+occtarget_conflict_resolve_time 5.0
+dynamictarget_search_dt         0.25
+door_flow_from_density          1
+door_flow_density_min           1.9
+door_flow_density_max           3.0
+boundary_layer                  0.15
+low_speed_threshold             0.25
+low_speed_averaging_time        10.0
+max_trim_error                  0.0254
+min_flowrate_factor             0.1
+occ_csv_file_as_one             1
+write_occ_params_file           1
+enable_json_output              0
+measurement_region_seekspeed    1
+force_separation                0
+social_distance_csv_output      0
+social_distance_value           2.0
+out_occ_time_history            "ICE3neo_lavka.pfd"
+out_geom_time_history           "ICE3neo_lavka.pfg"
+out_room_usage                  "ICE3neo_lavka_rooms.csv"
+out_door_usage                  "ICE3neo_lavka_doors.csv"
+out_summary                     "ICE3neo_lavka_summary.txt"
+out_performance                 "ICE3neo_lavka_performance.txt"
+out_snapshot_base               "ICE3neo_lavka"
+out_results                     "ICE3neo_lavka.pfr"
+views                       "ICE3neo_lavka_views.json"
+
+[nodedisp]
+0: 0.19607843 1.0 0.19607843 1.0  -1
+1: 1.0 1.0 1.0 1.0  -1
+
+[nodes]
+0: "EXIT1" 0, -1, 8994226804310056207, "Floor 0,0 m->EXIT1"
+1: "LAVKA" 1, -1, 2799256738017092991, "Floor 0,0 m->LAVKA"
+
+[floors]
+0: "Floor 0,0 m" 0.0
+
+[verts]
+0: -393.60398422940926 1.0678226796069072 0.5
+1: 0.6779253124628426 1.0678226796069072 0.5
+2: 23.0916179110696 1.0678226796069072 0.5
+3: 406.3960157705907 1.0678226796069072 0.5
+4: 406.3960157705907 2.2678226796069065 0.5
+5: 233.94748935843913 2.2678226796069065 0.5
+6: -393.60398422940926 2.2678226796069065 0.5
+7: 230.94748935843913 2.2678226796069065 0.5
+
+[texcoords]
+
+[stairs]
+
+[doors]
+0: 0 3.0 1 - - - -
+
+[edges]
+0: boundary  0 1
+1: boundary  0 6
+2: boundary  6 7
+3: boundary  1 2
+4: boundary  2 3
+5: exit_door 0 7 5
+6: boundary  3 4
+7: boundary  5 4
+
+[navmesh]
+0: 1 open 0 1 6
+1: 1 open 6 1 7
+2: 1 open 1 2 7
+3: 1 open 2 3 7
+4: 1 open 7 3 5
+5: 1 open 5 3 4
+
+[behaviors]
+
+[tags]
+
+[occupants]
+
+[composites]
+"Floors" 3026320961502847210
+"Floor 0,0 m" -1277694263751301508
+
+[hierarchy]
+3026320961502847210 0
+-1277694263751301508 3026320961502847210
+8994226804310056207 -1277694263751301508
+2799256738017092991 -1277694263751301508
+

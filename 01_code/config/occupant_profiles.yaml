@@ -184,6 +184,47 @@ profiles:
     jump_delay_after: 1.0
 
 # ------------------------------------------------------------
+# VOZICKARI (profil OOSPO) - NEEVAKUUJI
+# ------------------------------------------------------------
+# Modul ICE3neo_oospo ma 2 osoby s profilem "OOSPO" a occshape
+# "Default Wheelchair". Podklady vagonu s nimi pocitaji a maji pro ne
+# vyhrazena mista, takze z modelu nevypadavaji.
+#
+# Rozhodnuti uzivatele: asistovana evakuace se v teto fazi neresi, takze
+# vozickari CEKAJI DO KONCE simulace. Duvod, proc to nelze nechat bez
+# zasahu: v modulu sdileli behavior 0 "Goto Any Exit" se vsemi ostatnimi a
+# evakuovali za 78,8-115,8 s, tedy RYCHLEJI nez populacni prumer 267,7 s.
+# To je fyzikalne nemozne a znamenalo by to, ze RSET je systematicky
+# podhodnoceny prave u te skupiny, ktera ho ma zhorsovat.
+#
+# Realizace v train_assembly._park_wheelchair_occupants: prida se behavior
+# "OOSPO wait in place" se skriptem `wait mode AVOID curve 4` a prirad se
+# osobam s timto profilem. Behavior nema zadne `goto`, takze osoba po
+# skonceni cekani nema co delat a zustava stat.
+#   - mode AVOID: ostatni ji obchazi jako prekazku, coz je zamer - stojici
+#     vozik ve vagonu zhorsuje prostupnost, a to je jeho fyzikalni vliv
+#     na RSET v teto fazi modelovani
+#   - curve 4 = distribuce {"val":"0.0 s","type":"cc"}, delka cekani je
+#     lhostejna, protoze rozhoduje absence `goto`
+#
+# Dusledky, obe MERENE, ne odhadnute:
+#   1) solver je vyradi ze souhrnu sam - "Did not Complete: 2 (excluded
+#      from summary tables)" - takze RSET je max pres chodici populaci a
+#      neni potreba nic prepocitavat
+#   2) beh se NEPRODLUZUJE. Simulace konci, kdyz uz nikdo nemuze
+#      postoupit; osoba s vycerpanym behaviorem ji nedrzi nazivu.
+#      3 vagony, 2 parkovane: konec v 424,7 s pri max_time 900 i 3600 s,
+#      shodny wall clock 11,1 vs 11,3 s.
+#
+# validate_consist.count_parked_occupants tento pocet dopocitava z txt
+# (osoby, jejichz behavior neobsahuje `goto exit`) a hlasi jako zavadu jen
+# prebytek nad nim. Odvozuje se ze souboru, ne z assembleru, aby kontrola
+# platila i pro model editovany v GUI.
+#
+# AZ se asistovana evakuace zavede, tohle je misto, kde se rozhodnuti meni.
+# ------------------------------------------------------------
+
+# ------------------------------------------------------------
 # CO ZUSTAVA MIMO TYTO TRI PROFILY
 # ------------------------------------------------------------
 # Najmanova ma odmerene i dva pomocne typy, ktere nejsou vekova skupina,
