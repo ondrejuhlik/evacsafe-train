@@ -1556,6 +1556,12 @@ def _park_wheelchair_occupants(out: PathfinderModel) -> int:
 # 509.1 s under either. So speed-density is a per-profile property here.
 FUNDAMENTAL = {"sfpe": 0, "constant": 2}
 
+# Occupant rows carry their own copies of these, drawn by the GUI for the
+# profile the occupant had at export time. They take precedence over the
+# profile, so reassigning a profile without removing them leaves the new
+# distribution inert.
+PER_OCCUPANT_OVERRIDES = ("OccProfile.MAXVEL",)
+
 # Value encodings differ per key and the reader is unforgiving about it:
 # MAXVEL, SHAPE and FUNDAMENTAL take an index, MIN_SQUEEZE_FACTOR_CONST a
 # quoted string. BOUNDARY_LAYER wants an index and throws ClassCastException
@@ -1731,9 +1737,17 @@ def assign_occupants(out: PathfinderModel, ratios: dict[int, float],
         chosen = order[pos:pos + n]
         pos += n
         for i in chosen:
-            out.occupants[i].data["profile"] = prof_idx
+            data = out.occupants[i].data
+            data["profile"] = prof_idx
             if prof_idx in behaviours:
-                out.occupants[i].data["behavior"] = behaviours[prof_idx]
+                data["behavior"] = behaviours[prof_idx]
+            # Every occupant carries its own MAXVEL, written by the GUI when
+            # the speed was drawn for the profile it had then. That override
+            # WINS over the profile's distribution -- measured: occupants
+            # reassigned to a constant-0.94 profile still ran at 1.069 m/s.
+            # Dropping it lets the profile's distribution apply.
+            for key in PER_OCCUPANT_OVERRIDES:
+                data.pop(key, None)
         counts[prof_idx] = len(chosen)
         logger.info("profile %d assigned to %d of %d evacuating occupants "
                     "(%.1f %% requested)", prof_idx, len(chosen),

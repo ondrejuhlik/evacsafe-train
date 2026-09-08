@@ -391,6 +391,56 @@ profiles:
 # ------------------------------------------------------------
 
 # ------------------------------------------------------------
+# PROSTUPOVANI OSOB A KDE SE FRONTA OPRAVDU TVORI
+# ------------------------------------------------------------
+# Pozorovani z animace: osoby prochazi skrze sebe a siroke profily se
+# zasekavaji na prechodu na lavku. Overeno z per-occupant vystupu solveru.
+#
+# 1) PROSTUPOVANI - je to stav v t=0, ne dynamika
+#    Solver hlasi "15 Overlapping Occupants". Dopocitano z
+#    occupant_params.csv: 8 paru, dotcenych 15 osob - presna shoda.
+#    VSECH 8 PARU obsahuje siroky profil, nic jineho se neprekryva:
+#      62 + 49,8 | 62 + 41,5 | 47,9 + 71 | 62 + 62
+#      62 + 62   | 71 + 35,4 | 48,3 + 62 | 71 + 39,8
+#    Vsechny pary jsou od sebe presne 51,4 cm, coz je ROZTEC SOUSEDNICH
+#    SEDADEL v rade. Prekryv nastane, kdyz soucet polomeru presahne
+#    51,4 cm, tedy kdyz je prumerna sirka pary nad 51,4 cm - to u
+#    dospelych (35-55 cm) nenastane, u 62 a 71 cm nutne ano.
+#    Pri STLACENEM rozmeru (geometryRadius, tedy geomdiameter 0,5) je
+#    prekryvajicich paru NULA. Proto to solver toleruje a proto se to
+#    rozejde.
+#
+#    force_separation NEPOMAHA: pri 0 i 1 hlasi solver shodne 15
+#    prekryvu, protoze pocet je dan umistenim, ne resenim kolizi.
+#    Zaplaceno by to bylo 3,5 % RSET (440,2 -> 455,7 s). Squeeze factor
+#    take nema na pocet vliv (15 pri 0,70 / 0,85 / 1,00).
+#    DOPORUCENI: nechat force_separation 0.
+#
+# 2) "ZASEKAVANI NA PRECHODU NA LAVKU" - spatna lokalizace
+#    Trasa 10 sirokych osob (PRINT_EXTRA_OUTPUT 1), podil vzorku s
+#    rychlosti pod 0,05 m/s:
+#      LAVKA                    0 z 1934  =  0,0 %
+#      vagon standard         729 z 1152  = 63,3 %
+#      vagon celo             195 z  271  = 72,0 %
+#      vagon oospo            120 z  157  = 76,4 %
+#      VYSTUP (vsechny 4)       2 z   19  - projdou za ~2 s na osobu
+#    Na lavce nezastavi ANI JEDNOU a prechodem projdou bez cekani.
+#    Stoji ve FRONTE UVNITR VAGONU na dvere.
+#
+#    Kontrola s 10 beznymi osobami: ve vagonech stoji 59,7 % vzorku,
+#    na lavce 0 z 1838. Tedy stejny obrazec. Siroke profily maji
+#    max nepretrzite zastaveni 75,4 s proti 37,7 s u Default ne proto,
+#    ze by je neco blokovalo jinak, ale proto, ze jsou ve vagonu asi
+#    dvakrat dele - jsou pomalejsi (0,94 proti 1,235 m/s).
+#
+# 3) CO RSET VLASTNE URCUJE - ani jedno z vyse uvedeneho
+#    Vlak je prazdny ve 230 s, ale RSET je 440 s. Rozsireni lavky z
+#    1,2 na 3,0 m zmeni RSET jen o 2,6 % (440,2 -> 428,7 s) a kongesci
+#    vubec (39,3 -> 37,8 s). RSET je dominovan CHUZI k exitu, prumerna
+#    ujita draha 195 m. Lavka tedy neni hrdlo pri tomto obsazeni.
+# ------------------------------------------------------------
+
+# ------------------------------------------------------------
 # PROC KRUH A NE POLYGON U SIROKYCH PROFILU
 # ------------------------------------------------------------
 # Obdelnikovy pudorys je pro nesouci dite a berle VERNEJSI - ta nadmerna
