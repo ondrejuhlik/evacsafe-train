@@ -79,6 +79,7 @@ import argparse
 import hashlib
 import logging
 import math
+import random
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -1542,6 +1543,202 @@ def _park_wheelchair_occupants(out: PathfinderModel) -> int:
     logger.info("parked %d occupant(s) of profile %d (%s) on behaviour %d",
                 parked, target, WHEELCHAIR_PROFILE, wait_idx)
     return parked
+
+
+# Speed-density function indices in [functions]. Verified, not assumed:
+# function 0 is the SFPE (Nelson-Mowrer) curve -- its slope -0.3116 per
+# person/m2 matches the normalised -0.266/(1-0.266*0.54) = -0.3106, and it
+# reaches 0.15 at D = 3.278 where the relation gives 3.2765. Function 2 is
+# const 1.0, i.e. no reduction.
+#
+# The global [param] vel_from_density switch does NOT gate this: measured
+# 424.7 s at both 0 and 1, while OccProfile.FUNDAMENTAL moved RSET to
+# 509.1 s under either. So speed-density is a per-profile property here.
+FUNDAMENTAL = {"sfpe": 0, "constant": 2}
+
+# Value encodings differ per key and the reader is unforgiving about it:
+# MAXVEL, SHAPE and FUNDAMENTAL take an index, MIN_SQUEEZE_FACTOR_CONST a
+# quoted string. BOUNDARY_LAYER wants an index and throws ClassCastException
+# on a string; OccProfile.GEOM_DIAMETER is silently ignored on a profile row,
+# so the reduced diameter has to ride on the occshape instead.
+PROFILE_COLORS = {
+    "carrying_toddler": [0.9, 0.6, 0.2, 1.0],
+    "with_disabilities": [0.8, 0.3, 0.8, 1.0],
+    "children": [0.3, 0.7, 0.9, 1.0],
+    "seniors": [0.6, 0.6, 0.6, 1.0],
+}
+
+
+def _section_rows(model: PathfinderModel, section: str) -> list[str]:
+    return [r for r in model.lookup(section) if r.strip()]
+
+
+def _append_lookup(model: PathfinderModel, section: str, row: str) -> int:
+    """Append one row to a numbered lookup section, returning its index."""
+    rows = _section_rows(model, section)
+    idx = len(rows)
+    model.raw[section] = [f"{i}: {r}" for i, r in enumerate(rows + [row])]
+    return idx
+
+
+def _dist_row(spec: dict) -> str:
+    """Render one [distributions] row from an occupant_profiles.yaml block."""
+    kind = spec.get("distribution", "constant")
+    unit = spec.get("unit", "")
+    if kind == "constant":
+        return f'{{"val":"{spec["value"]} {unit}","type":"cc"}}'
+    if kind == "truncated_normal":
+        # Pathfinder's stdNorm requires both bounds: without them the parser
+        # dies with a NullPointerException on a null value, which is a far
+        # worse diagnostic than this line.
+        missing = [k for k in ("min", "max") if k not in spec]
+        if missing:
+            raise AssemblyError(
+                f"truncated_normal needs {' and '.join(missing)}; "
+                f"Pathfinder rejects stdNorm without both bounds"
+            )
+        parts = [f'"mean":"{spec["mean"]} {unit}"',
+                 f'"stDev":"{spec["std"]} {unit}"', '"type":"stdNorm"']
+        if "min" in spec:
+            parts.insert(0, f'"min":"{spec["min"]} {unit}"')
+        if "max" in spec:
+            parts.insert(1, f'"max":"{spec["max"]} {unit}"')
+        return "{" + ",".join(parts) + "}"
+    raise AssemblyError(f"Unsupported distribution kind {kind!r}.")
+
+
+def inject_profiles(out: PathfinderModel, profiles: dict,
+                    wanted: list[str]) -> dict[str, int]:
+    """Add profiles from occupant_profiles.yaml to a composed model.
+
+    Returns {yaml_name: profile_index}. Each profile gets its own occshape,
+    because the reduced diameter lives there and differs per profile, and its
+    own behaviour, because the jump delay is a wait inside the behaviour
+    script rather than a profile field.
+
+    Exists because the Pathfinder GUI refuses to save these two profiles, so
+    they cannot come in through the module files the way the others do.
+    """
+    existing = {}
+    for i, row in enumerate(_section_rows(out, "[profiles]")):
+        m = re.search(r'"OccProfile\.NAME":"([^"]*)"', row)
+        if m:
+            existing[m.group(1)] = i
+
+    added: dict[str, int] = {}
+    for key in wanted:
+        if key not in profiles:
+            raise AssemblyError(f"Profile {key!r} not in occupant_profiles.")
+        spec = profiles[key]
+        pf_name = spec["pathfinder_name"]
+        if pf_name in existing:
+            logger.info("profile %r already present at index %d, skipped",
+                        pf_name, existing[pf_name])
+            added[key] = existing[pf_name]
+            continue
+
+        speed_idx = _append_lookup(out, "[distributions]",
+                                   _dist_row(spec["speed"]))
+        width_idx = _append_lookup(out, "[distributions]",
+                                   _dist_row(spec["shoulder_width"]))
+
+        shape_fields = [f'name="{pf_name}"', "type=cylinder",
+                        f"diameterdist={width_idx}", "height=1.8288"]
+        if "min_diameter" in spec:
+            shape_fields.append(f"geomdiameter={spec['min_diameter']}")
+        shape_idx = _append_lookup(out, "[occshapes]",
+                                   ", ".join(shape_fields))
+
+        sd = spec.get("speed_density", "constant")
+        if sd not in FUNDAMENTAL:
+            raise AssemblyError(f"Unknown speed_density {sd!r} for {key!r}.")
+        fields = [f'"OccProfile.NAME":"{pf_name}"',
+                  f'"OccProfile.SHAPE":{shape_idx}',
+                  f'"OccProfile.MAXVEL":{speed_idx}',
+                  f'"OccProfile.FUNDAMENTAL":{FUNDAMENTAL[sd]}',
+                  '"OccProfile.LOCAL_TRAVEL_TIME_FACTOR":3',
+                  '"OccProfile.ELEVATOR_WAIT_TIME_MAX":4',
+                  '"OccProfile.PROP_SOCIAL_DIST":2']
+        if "squeeze_factor" in spec:
+            fields.append('"OccProfile.MIN_SQUEEZE_FACTOR_CONST":'
+                          f'"{spec["squeeze_factor"]}"')
+        if key in PROFILE_COLORS:
+            fields.append(f'"OccProfile.COLOR":{PROFILE_COLORS[key]}')
+        prof_idx = _append_lookup(out, "[profiles]",
+                                  "{" + ",".join(fields) + "}")
+        added[key] = prof_idx
+        logger.info("profile %r -> index %d (shape %d, speed dist %d, "
+                    "width dist %d, fundamental %s)", pf_name, prof_idx,
+                    shape_idx, speed_idx, width_idx, sd)
+    return added
+
+
+def assign_profile_behaviours(out: PathfinderModel, profiles: dict,
+                              indices: dict[str, int]) -> dict[int, int]:
+    """Clone the evacuating behaviour once per profile with its own delay.
+
+    The jump delay is not a profile field -- it is a `wait` inside the
+    behaviour script, keyed to a [distributions] index. Profiles with
+    different delays therefore need different behaviours, so this copies
+    behaviour 0 and rewrites the wait that follows `goto room`.
+    """
+    rows = _section_rows(out, "[behaviors]")
+    if not rows:
+        raise AssemblyError("No [behaviors] to clone.")
+    template = rows[0]
+    # The post-descent wait is the one after the goto that reaches VYSTUP.
+    pattern = re.compile(r"(goto room [\d,\s]+;\s*wait mode \w+ curve )(\d+)")
+    if not pattern.search(template):
+        raise AssemblyError("Behaviour 0 has no post-descent wait to retarget.")
+
+    out_map: dict[int, int] = {}
+    for key, prof_idx in indices.items():
+        spec = profiles[key]
+        total = spec.get("jump_delay_total_1000mm")
+        if total is None:
+            continue
+        delay_idx = _append_lookup(out, "[distributions]",
+                                   f'{{"val":"{total} s","type":"cc"}}')
+        script = pattern.sub(lambda m: f"{m.group(1)}{delay_idx}", template)
+        script = re.sub(r'"name":"[^"]*"', f'"name":"Goto Any Exit ({key})"',
+                        script)
+        if '"name"' not in script:
+            script = script[:-1] + f',"name":"Goto Any Exit ({key})"}}'
+        beh_idx = _append_lookup(out, "[behaviors]", script)
+        out_map[prof_idx] = beh_idx
+        logger.info("behaviour %d for profile %d: jump delay %s s (dist %d)",
+                    beh_idx, prof_idx, total, delay_idx)
+    return out_map
+
+
+def assign_occupants(out: PathfinderModel, ratios: dict[int, float],
+                     behaviours: dict[int, int], seed: int) -> dict[int, int]:
+    """Reassign a share of the evacuating occupants to the given profiles.
+
+    Wheelchair occupants are excluded: they carry the parked behaviour, and
+    overwriting it would silently undo that decision.
+    """
+    eligible = [i for i, occ in enumerate(out.occupants)
+                if occ.data.get("behavior") == 0]
+    rng = random.Random(seed)
+    order = list(eligible)
+    rng.shuffle(order)
+
+    counts: dict[int, int] = {}
+    pos = 0
+    for prof_idx, ratio in ratios.items():
+        n = round(ratio * len(eligible))
+        chosen = order[pos:pos + n]
+        pos += n
+        for i in chosen:
+            out.occupants[i].data["profile"] = prof_idx
+            if prof_idx in behaviours:
+                out.occupants[i].data["behavior"] = behaviours[prof_idx]
+        counts[prof_idx] = len(chosen)
+        logger.info("profile %d assigned to %d of %d evacuating occupants "
+                    "(%.1f %% requested)", prof_idx, len(chosen),
+                    len(eligible), ratio * 100)
+    return counts
 
 
 def _rebuild_param(out: PathfinderModel, name: str) -> None:

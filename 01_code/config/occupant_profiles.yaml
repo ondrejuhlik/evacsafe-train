@@ -237,12 +237,19 @@ profiles:
       distribution: truncated_normal
       mean: 0.94
       std: 0.30
+      # +-2 sigma. Dolni hranice 0,34 m/s lezi nad fyzikalni hranici chuze
+      # 0,30 m/s (data_validation.WS_MIN_PHYSICAL), takze nekoliduje.
+      min: 0.34
+      max: 1.54
       unit: "m/s"
       provenance: measured
       source: >
         Boyce et al. (1999) pres Najmanova Tab. 13 a 4.1.3 - VOLNA rychlost
         osob s berlemi, stredni 0,94 m/s, sigma 0,30 m/s.
       note: >
+        Zkraceni na +-2 sigma je KONSTRUKCE - publikace ho neudava, ale
+        Pathfinder typ stdNorm bez min/max odmitne
+        (NullPointerException v parseru).
         Numericky stejna jako u nesouciho ditete, ale je to VOLNA rychlost
         z literatury, nikoli merena v ulicce. Proto opacne nastaveni
         speed_density. Zkraceni publikace neudava.
