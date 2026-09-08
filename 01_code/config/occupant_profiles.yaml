@@ -128,7 +128,12 @@ profiles:
       mean: 45.7
       std: 5.0
       min: 38.0
-      max: 58.0
+      # Strop 55 cm, ne 58 z Tab. 13. Antropometricky lezi nad 95.
+      # percentilem sirky ramen dospelych muzu v obou evropskych
+      # referencnich souborech (~99,5. percentil), takze nevylucuje
+      # zadneho realneho cestujiciho, a zaroven se vejde do roztece
+      # sedadel 55 cm. Viz blok ANTROPOMETRICKY PODKLAD nize.
+      max: 55.0
       unit: "cm"
       provenance: measured
       source: >
@@ -320,6 +325,69 @@ profiles:
 # platila i pro model editovany v GUI.
 #
 # AZ se asistovana evakuace zavede, tohle je misto, kde se rozhodnuti meni.
+# ------------------------------------------------------------
+
+# ------------------------------------------------------------
+# ANTROPOMETRICKY PODKLAD PRO STROP 55 cm U DOSPELYCH
+# ------------------------------------------------------------
+# Mereni: sirka ramen BIDELTOIDNI, tedy maximalni vodorovna sirka pres
+# ramena k vyklenkum deltovych svalu (ISO 7250-1). Neni to biakromialni
+# sirka, ktera je asi o 8-10 cm mensi a pro pruchodnost nerelevantni.
+#
+# REFERENCNI POPULACE, 95. PERCENTIL MUZU:
+#
+#   Pheasant, Bodyspace - britsti dospeli 19-65 let
+#     muzi   P5 420  P50 465  P95 510 mm   SD 28
+#     zeny   P5 355  P50 395  P95 435 mm   SD 24
+#   DIN 33402-2 - nemecti dospeli, mereno NEODENYCH osob
+#     muzi   P5 440 .. P95 525 mm
+#     zeny   P5 395 .. P95 485 mm
+#
+# KDE LEZI NASE HRANICE (extrapolace z uvedenych percentilu):
+#
+#   50 cm  britsti muzi ~89. percentil, nemecti ~75.
+#          -> odrizlo by 11-25 % dospelych muzu, VYRAZNE restriktivni
+#   55 cm  britsti muzi ~99,9. percentil, nemecti ~99,6.
+#          -> nevylucuje prakticky nikoho
+#   58 cm  britsti muzi mu + 4,1 sigma, tedy MIMO populaci
+#
+# OBHAJOBA STROPU 55 cm: lezi nad 95. percentilem sirky ramen dospelych
+# muzu v obou evropskych referencnich souborech, radove na urovni 99,5.
+# percentilu. Nevylucuje tedy zadneho realneho cestujiciho. Navic DIN
+# 33402-2 meri NEODENE osoby, zatimco evakuace probiha v odevu a se
+# zavazadly, takze strop mirne nad neodenym 99. percentilem je prozirave.
+#
+# Zkraceni na 55 cm zaroven priblizuje rozdeleni referencni antropometrii,
+# nikoli naopak: 58 cm z Tab. 13 lezi nad britskym 99,9. percentilem, coz
+# je konzistentni s tim, ze slo o DOTAZNIK vyplneny ucastniky na miste,
+# tedy self-report, pravdepodobne v odevu.
+#
+# POZOR NA 50 cm: dava sice geometricky rezervu (strop geometrie je
+# 52,6 cm), ale antropometricky je to 89. az 75. percentil muzu, tedy
+# hranice, ktera by se obhajovala spatne. Doporuceni 50 cm v drivejsi
+# verzi tohoto souboru bylo z tohoto duvodu ODVOLANO.
+#
+# PROVENIENCE CITACI - odstupnovana zamerne:
+#   Pheasant     hodnoty prevzaty z online kompilace jeho tabulek
+#                (personal.cityu.edu.hk/meachan/Online Anthropometry),
+#                tedy SEKUNDARNI zdroj. TODO: overit proti primemu vydani
+#                Pheasant S., Haslegrave C. (2006) Bodyspace, 3rd ed.
+#   DIN 33402-2  hodnoty z rekapitulace, NE odectene z normy.
+#                TODO: overit proti zakoupene DIN 33402-2:2020-12.
+#   ISO/TR 7250-2 obsahuje P1/P5/P50/P95/P99 po narodnich populacich
+#                vcetne sirky ramen; struktura potvrzena, hodnoty
+#                neodectene. TODO doplnit - je to nejsilnejsi mozna kotva,
+#                protoze je normativni a mezinarodni.
+#   Ergonomics 66(8) 1057-1071, DOI 10.1080/00140139.2022.2130440
+#                (BAuA, 2313 osob, 3D skeny, 39 miry dle ISO 7250-1,
+#                open access) - obsahuje shoulder (bideltoid) breadth
+#                s P5/P50/P95 po pohlavi pro nemeckou populaci v
+#                produktivnim veku. Nejaktualnejsi zdroj, hodnoty
+#                neodectene. TODO doplnit.
+#
+# Az budou dve TODO polozky doplnene z primarnich dokumentu, tato hranice
+# bude auditovatelna bez vyhrad. Do te doby je obhajitelna, ale opira se
+# o sekundarni odecty.
 # ------------------------------------------------------------
 
 # ------------------------------------------------------------
