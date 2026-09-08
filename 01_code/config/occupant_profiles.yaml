@@ -391,6 +391,53 @@ profiles:
 # ------------------------------------------------------------
 
 # ------------------------------------------------------------
+# JE PROSTUPOVANI "OTOCENI BOKEM"? JEN DOKUD SE VEJDE
+# ------------------------------------------------------------
+# Namitka: Pathfinder kruhem rotovat neumi, takze zmenseni je jeho proxy
+# pro otoceni bokem, a to je realisticke. Zcasti plati - default
+# geomdiameter 0,33 m odpovida hloubce hrudniku dospeleho, tedy sirce
+# cloveka nastaveneho bokem. Publikace ho u sirokych profilu zvedla na
+# 0,5 m prave proto, ze ti se bokem otocit nemohou (dite vepredu, berle
+# po stranach). Ta uvaha je konzistentni.
+#
+# MERENO na v2 (ulicka Room488 = 0,53 m), meni se geomdiameter sirokych
+# profilu a sleduje se nejblizsi pozorovane priblizeni proti podlaze paru:
+#
+#   geomdiameter  dva potrebuji  nejbliz  podlaha  podil  RSET
+#   0,25 m        50 cm < 53      30,6 cm  29,0 cm  1,05  519,6
+#   0,33 m        66 cm > 53      21,0 cm  33,0 cm  0,64  440,4
+#   0,45 m        90 cm > 53       1,2 cm  39,0 cm  0,03  473,7
+#
+# PATHFINDER PODLAHU DRZI, DOKUD SE JI DA VYHOVET. Pri 0,25 m se dva
+# stlaceni agenti do ulicky vejdou a podlaha je RESPEKTOVANA (podil
+# 1,05, ani jednou pod ni). Jakmile se nevejdou, podlahu OPUSTI a osoby
+# slouci - pri 0,45 m jsou stredy 1,2 cm od sebe.
+#
+# Namitka tedy plati v prvnim rezimu a neplati ve druhem:
+#   - mijeni pri zmensene sirce geometricky mozne -> agenti se stlaci na
+#     hloubku hrudniku a minou se. Legitimni model otoceni bokem.
+#   - mijeni nemozne -> nemodeluje otoceni bokem, jen agenty polozi
+#     na sebe.
+#
+# A s 0,5 m z publikace v 53cm ulicce jsme PEVNE VE DRUHEM REZIMU. Ty
+# dve veci se vylucuji: fyzikalne ma publikace pravdu (clovek s ditetem
+# se na 25 cm nestlaci), vypocetne to Pathfinder dodrzet neumi.
+# Spravny fyzikalni vysledek je, ze takovy clovek POCKA, nez se ulicka
+# uvolni. To Pathfinder geometrii vyjadrit neumi a da prednost slouceni
+# pred uvaznutim - a to cekani je prave ten cas, ktery v RSET chybi.
+#
+# SMER CHYBY JE OPTIMISTICKY, coz je u safety modelu ten spatny smer.
+# Doklad: odstraneni 86 % artefaktu (v2, bez sirokych) RSET ZVYSILO,
+# 424,7 -> 429,1 s. Prostup tedy evakuaci zrychloval. Kdyby zpomaloval,
+# slo by ho odbyt jako konzervativni; takto ne, i pri velikosti ~1 %.
+#
+# POZOR: v2 udelala z geomdiameter VLIVNY parametr. V v1 byl pri 6 %
+# podilu prakticky bez vlivu, v v2 se RSET pres ty tri hodnoty hybe
+# mezi 440 a 520 s, tedy az o 18 %, a nemonotonne. Smer z jednotlivych
+# behu neurcim, ale zachazet s nim v v2 opatrne.
+# ------------------------------------------------------------
+
+# ------------------------------------------------------------
 # ZNAMY ARTEFAKT: PROSTUPOVANI OSOB V ULICCE VAGONU
 # ------------------------------------------------------------
 # Osoby se v ulicce vagonu vzajemne PROSTUPUJI az z 96 %. Neni to
