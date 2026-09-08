@@ -316,6 +316,55 @@ profiles:
 # ------------------------------------------------------------
 
 # ------------------------------------------------------------
+# STROP SIRKY RAMEN DANY GEOMETRII VOZIDLA - 51,3 cm
+# ------------------------------------------------------------
+# Horni hranice 58 cm z Tab. 13 pozn. a JE V TETO GEOMETRII NEPOUZITELNA.
+# Navmesh vagonu ma vyrezana sedadla a svetlost u sedacich pozic je
+# pozoruhodne rovnomerna, merene ze vsech ctyr modulu:
+#
+#   modul       svetlost [cm]        max. pripustna ramena = 2x svetlost
+#   standard    26,3 - 27,4          52,6 cm
+#   celo        26,7 - 27,4          53,4 cm
+#   gastro      25,9 - 27,4          51,8 cm
+#   oospo       25,7 - 27,4          51,3 cm   <- vazouci
+#
+# Pri 50 cm neselze nikdo, pri 54 cm asi polovina, pri 58 cm VSICHNI.
+# Soucasne unif 35-50 tedy neni nahoda - 50 cm je prave pod limitem.
+#
+# POZOR na dva mylne zavery, oba vyvracene merenim:
+#   1) boundary_layer se do teto uvahy NEPOCITA. Globalni [param]
+#      boundary_layer nema zadny merlitelny ucinek: 0,15 / 0,10 / 0,05 /
+#      0,02 daly shodne 467,2 s. Podminka je proto cista, radius vs
+#      svetlost, bez pridavku.
+#   2) solver siroke agenty NEODMITA. I pri konstantnich 71 cm dokoncili
+#      vsichni krome parkovanych - protlaci je stlacenim, jen zpomali.
+#      Problem je tedy v UMISTENI, ne v pohybu.
+#
+# Co zkraceni obeti (zkracene normalni z mu=45,7, sigma=5,0):
+#   zkraceni      stred   sigma   z puvodni masy   utata horni cast
+#   38-58 (publ.) 46,25    4,29        93,1 %            0,7 %
+#   38-51,3       45,29    3,49        82,7 %           11,1 %
+#   38-50         44,67    3,11        74,3 %           19,5 %
+#   unif 35-50    42,50    4,33          -                -
+#
+# Nad 58 cm lezi jen 0,69 % netrunkovane normalni - 58 je "nejsirsi
+# zmereny ucastnik", ne konstrukcni hodnota, a nema NORMATIVNI ZAVAZNOST
+# (na rozdil od 500 m dle TSI). Zkratit ji je proto legitimni.
+#
+# Vliv na RSET je zanedbatelny, merene na 3 vagonech:
+#   unif 35-50 424,7 | TN 38-50 426,0 | TN 38-51,3 434,4 | TN 38-58 430,9
+# Rozptyl +-2 %, takze o hranici nema smysl vest spor.
+#
+# DOPORUCENI: TN(45,7; 5,0; 38; 50). Vetsi zisk nez zmena stropu je
+# opusteni uniformniho rozdeleni - unif 35-50 ma stred 42,50 cm, tedy
+# 3,75 cm pod publikaci, a nema mod na 45,7 vubec.
+#
+# PROVENIENCE: tento strop je vlastnosti VSTUPNI GEOMETRIE, ne modelu.
+# Nesmi se zadratovat jako globalni konstanta - jina souprava bude mit
+# jinou svetlost. Patri k pilotni konfiguraci, ne ke generickym vaham.
+# ------------------------------------------------------------
+
+# ------------------------------------------------------------
 # KLICE V PATHFINDER TXT - OVERENO MERENIM, NE ODHADEM
 # ------------------------------------------------------------
 # Solver je pri opakovani tehoz souboru PRESNE deterministicky (3 behy,
