@@ -56,18 +56,10 @@ modules:
     front: PRECHOD_ICE3neo_2trida_celo
     rear: PRECHOD_ICE3neo_2trida_standard
 
-  standard_v2:
-    path: 02_model/ICE3neo/ICE3neo_standard/ICE3neo_standard_v2/ICE3neo_standard_v2.txt
-    front: PRECHOD_ICE3neo_2trida_celo
-    rear: PRECHOD_ICE3neo_2trida_standard
-    note: >
-      Testovaci varianta vozu standard se SAMOSTATNE MODELOVANOU ULICKOU:
-      Room488 je ulicka 16,03 x 0,53 m jako vlastni mistnost a 37
-      mistnosti 0,55 x 1,07 m jsou sedadlove boxy napojene 39 dvermi.
-      Ulicka 53 cm nepusti dva lidi vedle sebe (potreba 85,4 cm), takze
-      jednorady pruchod je vynuceny geometrii. Sekce [occshapes],
-      [profiles], [distributions] a [functions] jsou shodne s v1, takze
-      squeeze zustava default 0,7 a srovnani je ciste.
+  # standard_v2 ZRUSEN: geometrie s modelovanou ulickou byla prevedena
+  # NA MISTO do vsech ctyr modulu, takze varianta v1 uz neexistuje a
+  # samostatny zapis nema co ukazovat. Cisla nize jsou merena na te
+  # docasne dvojici a zaznamenana jako podklad rozhodnuti.
 
   # ----------------------------------------------------------
   # MERENI v1 vs v2 - NENI TO OPRAVA CHYBY, JE TO ZMENA MODELU

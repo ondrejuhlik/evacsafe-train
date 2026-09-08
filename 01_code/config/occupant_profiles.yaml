@@ -69,7 +69,7 @@ profiles:
 
   # ----------------------------------------------------------
   children:
-    pathfinder_name: "Children"
+    pathfinder_name: "Child"
     speed:
       distribution: truncated_normal
       mean: 1.32
@@ -107,7 +107,7 @@ profiles:
 
   # ----------------------------------------------------------
   adults:
-    pathfinder_name: "Without limitations"
+    pathfinder_name: "Adult"
     speed:
       distribution: truncated_normal
       mean: 0.95
@@ -150,7 +150,7 @@ profiles:
 
   # ----------------------------------------------------------
   seniors:
-    pathfinder_name: "Seniors"
+    pathfinder_name: "Senior"
     speed:
       distribution: truncated_normal
       mean: 0.70

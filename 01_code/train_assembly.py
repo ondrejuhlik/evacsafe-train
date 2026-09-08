@@ -95,18 +95,47 @@ logger = logging.getLogger(__name__)
 CONFIG_DIR = Path(__file__).resolve().parent / "config"
 DEFAULT_MODULES_YAML = CONFIG_DIR / "train_modules.yaml"
 
-#: Sections whose contents must agree across every module that has them; a
-#: mismatch means the modules came from different authoring sessions and
-#: silently merging them would change simulation semantics.
-#:
-#: [floors] is deliberately NOT here: the walkway module declares only
-#: "Floor 0,0 m" while wagons declare two floors, so floors are merged as a
-#: union (see _union_named_rows).
-MUST_MATCH = ("[version]", "[functions]", "[distributions]",
-              "[component-restrictions]", "[attractor-filters]")
+#: Sections that must be byte-identical across modules.
+MUST_MATCH = ("[version]", "[component-restrictions]", "[attractor-filters]")
 
-#: Lookup tables merged as an ordered union, with per-module index remapping.
-MERGED_LOOKUPS = ("[nodedisp]", "[occshapes]", "[profiles]")
+#: Lookup tables merged as an ordered union, with per-module index
+#: remapping. Order matters: a table must be merged before anything that
+#: references it, so the referencing rows can be rewritten to the merged
+#: indices before they are deduplicated.
+MERGED_LOOKUPS = ("[nodedisp]", "[distributions]", "[functions]",
+                  "[occshapes]", "[profiles]")
+
+#: Which merged table each integer-valued [profiles] key indexes into.
+#: Anything integer-valued and absent from here is reported rather than
+#: copied, because a stale index is a silent change of meaning, not an error
+#: the solver will complain about.
+PROFILE_INDEX_KEYS = {
+    "OccProfile.SHAPE": "[occshapes]",
+    "OccProfile.FUNDAMENTAL": "[functions]",
+    "OccProfile.MAXVEL": "[distributions]",
+    "OccProfile.SPEED_STAIR_DOWN": "[distributions]",
+    "OccProfile.SPEED_STAIR_UP": "[distributions]",
+    "OccProfile.SPEED_RAMP_DOWN": "[distributions]",
+    "OccProfile.SPEED_RAMP_UP": "[distributions]",
+    "OccProfile.ELEVATOR_WAIT_TIME_MAX": "[distributions]",
+    "OccProfile.ELEVATOR_WAIT_TIME": "[distributions]",
+    "OccProfile.LOCAL_TRAVEL_TIME_FACTOR": "[distributions]",
+    "OccProfile.LOCAL_QUEUE_TIME_FACTOR": "[distributions]",
+    "OccProfile.TAIL_TIME_FACTOR": "[distributions]",
+    "OccProfile.PROP_SOCIAL_DIST": "[distributions]",
+    "OccProfile.BOUNDARY_LAYER": "[distributions]",
+    "OccProfile.PROP_SPACING": "[distributions]",
+    "OccProfile.ACCEL_TIME": "[distributions]",
+    "OccProfile.PERSIST_TIME": "[distributions]",
+    "OccProfile.COLLISION_RESPONSE_TIME": "[distributions]",
+    "OccProfile.MIN_SQUEEZE_FACTOR": "[distributions]",
+}
+
+#: Keys whose integer value is NOT a lookup index, so they are left alone.
+PROFILE_LITERAL_KEYS = frozenset({
+    "OccProfile.PRINT_EXTRA_OUTPUT", "OccProfile.PRIORITY_LEVEL",
+    "OccProfile.REQUIRES_ASSISTANCE", "OccProfile.OBEY_ONEWAY_DOORS",
+})
 
 #: TSI SRT (EU 1303/2014) caps how far anyone may have to walk in a tunnel
 #: to reach a safe area. Applied to BOTH the exit spacing and the distance to
@@ -270,26 +299,84 @@ def _stable_hash(seed: int, instance: int, local_id: int, name: str) -> int:
     return int.from_bytes(digest[:8], "big", signed=True)
 
 
+def _remap_occshape_row(body: str, dist_map: dict[int, int]) -> str:
+    """Point an [occshapes] row's diameterdist at the merged distributions."""
+    def sub(m: "re.Match") -> str:
+        old = int(m.group(1))
+        if old not in dist_map:
+            raise AssemblyError(
+                f"occshape references distribution {old}, which the module "
+                f"does not define"
+            )
+        return f"diameterdist={dist_map[old]}"
+
+    return re.sub(r"diameterdist=(\d+)", sub, body)
+
+
+def _remap_profile_row(body: str, maps: dict[str, dict[int, int]],
+                       module: str) -> str:
+    """Point a [profiles] row's index-valued keys at the merged tables."""
+    unknown: list[str] = []
+
+    def sub(m: "re.Match") -> str:
+        key, raw = m.group(1), m.group(2)
+        table = PROFILE_INDEX_KEYS.get(key)
+        if table is None:
+            if key not in PROFILE_LITERAL_KEYS:
+                unknown.append(key)
+            return m.group(0)
+        old = int(raw)
+        mapping = maps[table]
+        if old not in mapping:
+            raise AssemblyError(
+                f"module {module!r}: profile key {key} references index "
+                f"{old} of {table}, which the module does not define"
+            )
+        return f'"{key}":{mapping[old]}'
+
+    out = re.sub(r'"(OccProfile\.[A-Z_]+)":(\d+)(?![\d.])', sub, body)
+    if unknown:
+        logger.warning(
+            "module %r: integer-valued profile key(s) %s are not classified "
+            "as index or literal; copied verbatim, which is WRONG if they "
+            "index a merged table. Add them to PROFILE_INDEX_KEYS or "
+            "PROFILE_LITERAL_KEYS.", module, sorted(set(unknown)))
+    return out
+
+
 def _merge_lookups(modules: Iterable[WagonModule]) -> tuple[
     dict[str, list[str]], dict[str, list[dict[int, int]]]
 ]:
     """Ordered-union merge of the module-local lookup tables.
 
     Returns the merged rows per section and, per section, one old->new index
-    map per module. [nodedisp] in particular is stored in a different ORDER by
-    different exports, so copying indices instead of remapping them silently
-    recolours node types.
+    map per module. Sections are processed in MERGED_LOOKUPS order so that a
+    table is merged before its referrers, and each referring row is rewritten
+    to the merged indices BEFORE deduplication -- otherwise two rows that
+    mean the same thing under different local indices stay separate, and two
+    that read alike mean different things.
     """
     modules = list(modules)
     merged: dict[str, list[str]] = {}
     maps: dict[str, list[dict[int, int]]] = {}
+
     for section in MERGED_LOOKUPS:
         rows: list[str] = []
         index_of: dict[str, int] = {}
         per_module: list[dict[int, int]] = []
-        for mod in modules:
+        for mi, mod in enumerate(modules):
             local: dict[int, int] = {}
             for i, body in enumerate(mod.model.lookup(section)):
+                if section == "[occshapes]":
+                    body = _remap_occshape_row(
+                        body, maps["[distributions]"][mi])
+                elif section == "[profiles]":
+                    body = _remap_profile_row(
+                        body,
+                        {t: maps[t][mi] for t in
+                         ("[occshapes]", "[functions]", "[distributions]")},
+                        mod.kind,
+                    )
                 key = " ".join(body.split())
                 if key not in index_of:
                     index_of[key] = len(rows)
@@ -300,6 +387,9 @@ def _merge_lookups(modules: Iterable[WagonModule]) -> tuple[
         maps[section] = per_module
         if any(m != {i: i for i in m} for m in per_module):
             logger.info("%s remapped (union of %d rows)", section, len(rows))
+        else:
+            logger.info("%s identical across modules (%d rows)",
+                        section, len(rows))
     return merged, maps
 
 
@@ -622,7 +712,8 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
 
     _normalise_door_edge_kinds(out)
     _renumber_node_f2(out)
-    _rebuild_behaviour(out, modules[0])
+    _rebuild_behaviour(out, modules[0],
+                       lookup_maps["[distributions]"][0])
     out.parked_occupants = _park_wheelchair_occupants(out)
     _rebuild_param(out, name)
     _rebuild_hierarchy(out, modules[0])
@@ -1469,7 +1560,8 @@ def _normalise_door_edge_kinds(out: PathfinderModel) -> None:
     )
 
 
-def _rebuild_behaviour(out: PathfinderModel, template: WagonModule) -> None:
+def _rebuild_behaviour(out: PathfinderModel, template: WagonModule,
+                       dist_map: dict[int, int] | None = None) -> None:
     """Rewrite the 'goto room ...' list to the composed model's exit rooms.
 
     The behaviour script hard-codes room ids. Copying it from a module would
@@ -1479,6 +1571,25 @@ def _rebuild_behaviour(out: PathfinderModel, template: WagonModule) -> None:
     rows = template.model.lookup("[behaviors]")
     if not rows:
         return
+    # `wait ... curve N` indexes [distributions], and the template's numbers
+    # are its own module's. After the merge they mean something else: celo
+    # holds the pre-movement and jump-delay constants at 8 and 9, oospo at
+    # 9 and 10. Rewrite them through the template's map.
+    if dist_map is not None:
+        def _curve(m: "re.Match") -> str:
+            old_i = int(m.group(2))
+            if old_i not in dist_map:
+                raise AssemblyError(
+                    f"behaviour references distribution {old_i}, absent from "
+                    f"module {template.kind!r}"
+                )
+            return f"{m.group(1)}{dist_map[old_i]}"
+
+        rows = [re.sub(r"(curve )(\d+)", _curve, r) for r in rows]
+        if any(a != b for a, b in zip(rows,
+                                      template.model.lookup("[behaviors]"))):
+            logger.info("[behaviors] curve indices remapped for %r",
+                        template.kind)
     exits = [i for i, n in enumerate(out.nodes) if "VYSTUP" in n.name.upper()]
     if not exits:
         logger.warning("No _VYSTUP rooms found; [behaviors] left as-is.")
@@ -1499,13 +1610,31 @@ def _rebuild_behaviour(out: PathfinderModel, template: WagonModule) -> None:
 # put for the whole run instead of walking to an exit at ambulant speed --
 # which is what happened while they shared behaviour 0, and was physically
 # impossible (78.8-115.8 s against a 267.7 s population average).
-WHEELCHAIR_PROFILE = "OOSPO"
+# As named in the Pathfinder GUI. It was "OOSPO" in the first export and is
+# "Wheelchair" in the current one; a rename here silently parks nobody, so
+# _park_wheelchair_occupants reports when it finds no match.
+WHEELCHAIR_PROFILE = "Wheelchair"
 
-# Existing distribution index holding a 0 s constant, reused as the wait
-# length. The wait itself does not need to be long: the behaviour has no
-# goto after it, so once it ends the occupant simply has nothing left to do
-# and remains in place until max_time.
-ZERO_TIME_DIST = 4
+# The parked occupants' wait length is looked up by CONTENT, not by a fixed
+# index: [distributions] is merged across modules now, so the numbering is
+# whatever the union produced. The wait itself does not need to be long --
+# the behaviour has no goto after it, so once it ends the occupant has
+# nothing left to do and stays put until max_time.
+ZERO_TIME_ROW = '{"val":"0.0 s","type":"cc"}'
+
+
+def _find_or_add_dist(out: PathfinderModel, row: str) -> int:
+    """Index of a [distributions] row, appending it if absent."""
+    rows = [r for r in out.lookup("[distributions]") if r.strip()]
+    want = " ".join(row.split())
+    for i, have in enumerate(rows):
+        if " ".join(have.split()) == want:
+            return i
+    out.raw["[distributions]"] = [
+        f"{i}: {r}" for i, r in enumerate(rows + [row])
+    ]
+    logger.info("appended [distributions] row %d: %s", len(rows), row)
+    return len(rows)
 
 
 def _park_wheelchair_occupants(out: PathfinderModel) -> int:
@@ -1523,15 +1652,24 @@ def _park_wheelchair_occupants(out: PathfinderModel) -> int:
             target = i
             break
     if target is None:
-        logger.info("no %r profile present; no occupants parked",
-                    WHEELCHAIR_PROFILE)
+        present = sorted(
+            m.group(1) for row in prof_rows
+            if (m := re.search(r'"OccProfile\.NAME":"([^"]*)"', row))
+        )
+        logger.warning(
+            "no %r profile found, so NO occupants were parked. Profiles "
+            "present: %s. If one of these is the wheelchair profile, set "
+            "WHEELCHAIR_PROFILE to its name -- otherwise wheelchair users "
+            "evacuate at ambulant speed, which is what this exists to "
+            "prevent.", WHEELCHAIR_PROFILE, present)
         return 0
 
+    wait_idx_dist = _find_or_add_dist(out, ZERO_TIME_ROW)
     behaviours = out.lookup("[behaviors]")
     wait_idx = len(behaviours)
     behaviours = list(behaviours) + [
         '{"name":"OOSPO wait in place",'
-        f'"script":"wait mode AVOID curve {ZERO_TIME_DIST}"}}'
+        f'"script":"wait mode AVOID curve {wait_idx_dist}"}}'
     ]
     out.raw["[behaviors]"] = [f"{i}: {r}" for i, r in enumerate(behaviours)]
 
