@@ -69,6 +69,51 @@ modules:
       [profiles], [distributions] a [functions] jsou shodne s v1, takze
       squeeze zustava default 0,7 a srovnani je ciste.
 
+  # ----------------------------------------------------------
+  # MERENI v1 vs v2 - NENI TO OPRAVA CHYBY, JE TO ZMENA MODELU
+  # ----------------------------------------------------------
+  # RSET pri teze delce soupravy, jinak shodne nastaveni:
+  #
+  #   souprava    osob   v1 RSET   v2 RSET   rozdil   v2 solver
+  #   3 vagony     167     424,7     429,1    +1,0 %      +2 %
+  #   5 vagonu     319     535,3     493,6    -7,8 %      +9 %
+  #   10 vagonu    699     514,4     686,3   +33,4 %     +23 %
+  #
+  # Naklady jsou naopak male. Pri 16 vagonech:
+  #   v1  214 nodu,  137 dveri, txt 1042 kB
+  #   v2 1306 nodu,  683 dveri, txt 1199 kB
+  # integrity_check prosel pri 3, 5 i 10 vagonech, generickie nazvy
+  # Room489 a Door42 se mezi instancemi nekoliduji.
+  #
+  # PROC PRESTO PREVEST: v1 dela z interieru vozu jednu otevrenou
+  # mistnost 2,79 m sirokou, ve ktere se 699 lidi rozprostre zpusobem,
+  # jakym se ve skutecnem vozu rozprostrit NEMOHOU. Realna ulicka je
+  # 53 cm a lide v ni jdou za sebou. Tech +33 % u desetivagonove
+  # soupravy je proto pravdepodobne REALISTICTEJSI odpoved, kterou v1
+  # nedokazala dat. Artefakt s prostupovanim je proti tomu vedlejsi,
+  # ten delal do 1 %.
+  #
+  # DVE PODMINKY:
+  #   1) Trenovaci data musi byt z JEDNE varianty. Michat v1 a v2 by
+  #      vneslo do datasetu 33procentni signal nekorelovany s zadnou
+  #      feature - to je horsi nez mene realisticka geometrie.
+  #   2) Obracene znamenko u 5 vagonu neni vysvetlene. Nemonotonni je
+  #      i v1 sama (535,3 s pri 5 vagonech proti 514,4 pri 10), protoze
+  #      s delsi soupravou se meni poloha vuci exitum a tim ujita draha,
+  #      ktera RSET dominuje. Do srovnani pres delky se tedy micha druhy
+  #      efekt; platne je jen v1 vs v2 pri teze delce, a i tam rozdil
+  #      znamenko meni. Ze tri bodu to neurcim.
+  #      TODO: pred generovanim datasetu prozenout sweep pres delky
+  #      souprav a obsazenost. Solver je deterministicky, takze variovat
+  #      scenarem, ne seedem. Kdyby byl rozdil nestabilni i v ramci teze
+  #      delky, ma v2 vlastni problem - lepe zjistit na 20 bezich nez na
+  #      celem datasetu.
+  #
+  # v2 zaroven udelala z geomdiameter VLIVNY parametr, viz
+  # occupant_profiles.yaml. V v1 byl pri 6 % podilu sirokych profilu
+  # prakticky bez vlivu.
+  # ----------------------------------------------------------
+
   gastro:
     path: 02_model/ICE3neo/ICE3neo_gastro/ICE3neo_gastro.txt
     front: PRECHOD_ICE3neo_2trida_standard
