@@ -132,6 +132,22 @@ doors:
     kind: scenario_param
     range: [0.70, 1.70]
     source: "Viaggio Comfort - 2 x 850 mm; TSI LOC+PAS min. sirka dveri"
+    note: >
+      Sirka dveri urcuje, kolik osob muze prekonavat vyskovy rozdil na
+      lavku zaroven, takze kapacita stupne NENI samostatny parametr.
+      Pri sirce modulu 900 mm se dve osoby vedle sebe nevejdou: prumerna
+      sirka ramen 45,7 cm (Najmanova et al. 2022, Tab. 13) dava
+      2 x 45,7 = 91,4 cm > 90 cm, a po odecteni boundary_layer 2 x 0,15 m
+      zbyva efektivnich 0,60 m, tedy 1,3 osoby. Vychod je tim jednorady a
+      steering to zajisti sam.
+      Najmanova kapacitu stupne 2 osoby zavadela proto, ze meritla sirky az
+      1340 mm, kde se dve osoby vedle sebe vejdou (efektivnich 1,04 m).
+      Publikace to potvrzuje i pozorovanim: sirky nad 1100 mm dovolily
+      vystup dvou osob vedle sebe, pod 900 mm byl vystup jednorady nebo
+      prostrideny.
+      DUSLEDEK: omezovat kapacitu stupne ma smysl teprve, kdyby se
+      WidthDoor skutecne vzorkovala nad ~1,1 m. Pri dnesnich 900 mm je to
+      redundantni.
   - name: CountDoorsTotal
     unit: "-"
     kind: derived
@@ -314,18 +330,6 @@ egress_target:
     note: >
       Cas na vyrovnani po dopadu, nez osoba pokracuje v chuzi. V Pathfinderu
       se zadava jako druhy z dvojice parametru u stupne.
-  - name: ExitStepCapacity
-    unit: "persons"
-    kind: scenario_param
-    range: [1, 3]
-    source: >
-      MERENO: tamtez, sekce 4.1.1 - kapacita stupne nastavena na 2 osoby,
-      protoze ani pri nejsirsim vychodu 1340 mm nebyly pozorovany vic nez
-      dve osoby seskakujici soucasne.
-    note: >
-      Kolik osob smi prekonavat vyskovy rozdil zaroven. Toto je skutecne
-      omezeni propustnosti u vychodu na snizenou lavku, nikoli samotne
-      zpozdeni.
   - name: StepDrop
     unit: "m"
     kind: derived

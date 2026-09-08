@@ -69,29 +69,50 @@ nejhorší skupina              3,00 s
 populaci.** Pro čistě dospělou populaci je to přestřelené o celé 3 s na
 osobu; pro smíšenou o 2,3 s.
 
-Při 800 osobách a kapacitě stupně 2 to není zanedbatelný rozdíl — zpoždění
-se řadí do série, takže paušální 3 s přidá řádově stovky sekund k RSET.
+Rozdíl není zanedbatelný. Nástupní dveře 900 mm jsou jednořadé (sekce 3),
+takže zpoždění se řadí do série za sebou: paušální 3 s na osobu přidá
+u ~50 osob na jedny dveře řádově 150 s, zatímco vážený průměr populace
+by dal ~33 s. Na RSET celé soupravy to jsou stovky sekund rozdílu.
 
 ---
 
-## 3. Podstatnější než zpoždění: kapacita stupně
+## 3. Kapacita stupně: pro naše dveře 900 mm ji řešit nemá smysl
 
 Sekce 4.1.1 publikace popisuje, že samotná výška stupně v Pathfinderu
 **neovlivňuje pohyb ani rychlost agentů** — *„the step itself in Pathfinder
 does not affect the motion or speed of the agents (such a step serves mainly
-for illustration purposes)"*. To je přesně problém, který řešíš.
+for illustration purposes)"*. To je přesně problém, který se řeší.
 
-Najmanová et al. proto zavedli **tři** úpravy, ne jednu:
+Najmanová et al. proto zavedli **tři** úpravy: kapacitu stupně 2 osoby,
+zpoždění před seskokem a zpoždění po seskoku.
 
-1. **Kapacita stupně = 2 osoby** — nejvýše dvě osoby seskakují současně.
-   Zdůvodnění: ani při nejširším východu 1340 mm nebyly pozorovány více než
-   dvě osoby seskakující zároveň.
-2. Zpoždění **před** seskokem, podle profilu.
-3. Zpoždění **po** seskoku, podle profilu.
+**Kapacitu stupně ale u našich 900 mm dveří zavádět nemá smysl** — omezení
+je nezávazné, protože ho už drží geometrie a steering:
 
-**Propustnost omezuje bod 1, ne body 2–3.** Paušální zpoždění bez omezení
-kapacity se chová jinak: agenti se zdrží každý sám za sebe, ale mohou
-procházet libovolně mnoho zároveň. Doporučuji nastavit obojí.
+| šířka dveří | efektivní šířka¹ | osob vedle sebe² |
+|---|---|---|
+| 0,77 m (`PRECHOD`) | 0,47 m | 1,03 |
+| **0,90 m (nástupní)** | **0,60 m** | **1,31** |
+| 1,10 m | 0,80 m | 1,75 |
+| 1,34 m (nejšiřší v experimentu) | 1,04 m | 2,28 |
+| 1,70 m (horní hranice `WidthDoor`) | 1,40 m | 3,06 |
+
+¹ po odečtení `boundary_layer` 0,15 m na každou stranu (z `[param]`)
+² při průměrné šířce ramen 45,7 cm (Tab. 13 publikace)
+
+Argument drží i bez boundary layer: **2 × 45,7 cm = 91,4 cm > 90 cm**, takže
+dvě osoby se vedle sebe do nástupních dveří nevejdou ani geometricky.
+
+Publikace to potvrzuje vlastním pozorováním: šířky **nad 1100 mm** dovolily
+výstup dvou osob vedle sebe, **pod 900 mm** byl výstup jednořadý nebo
+prostřídaný. Najmanová kapacitu 2 zaváděla proto, že měřila šířky **až
+1340 mm**, kde se dvě osoby vejdou — u nás ta situace nenastane.
+
+**Kapacita stupně tedy není samostatný parametr, je funkcí `WidthDoor`.**
+Omezovat ji má smysl teprve, kdyby se `WidthDoor` skutečně vzorkovala nad
+~1,1 m; dnes je fixní na 900 mm. Feature `ExitStepCapacity` byla proto
+z feature setu odstraněna jako redundantní a zjištění je zaznamenané
+v `note` u `WidthDoor`.
 
 ### Validační cíl
 
@@ -170,8 +191,9 @@ Podle Tabulky 13 publikace, včetně rychlostí a šířek ramen:
 | senioři | 40 | 0,70 | SFPE | 2,0 | 1,0 |
 | s omezením | 71 | 0,94 | SFPE | 1,5 | 0,75 |
 
-Plus **kapacita stupně 2**. Rychlosti bez omezení jsou zkrácené normální
-rozdělení (průměr 0,95, std 0,25, min 0,64, max 1,56 m/s).
+Rychlosti bez omezení jsou zkrácené normální rozdělení (průměr 0,95,
+std 0,25, min 0,64, max 1,56 m/s). **Kapacitu stupně nastavovat netřeba** —
+viz sekce 3.
 
 Publikace navíc upravila stlačitelnost (squeeze factor 0,7 → 0,6) a
 minimální průměr (0,33 → 0,5 m) pro nosiče dětí a osoby s berlemi.
@@ -199,7 +221,10 @@ Zavedeno do [`features_train.yaml`](../01_code/config/features_train.yaml):
 |---|---|---|
 | `ExitDelayBeforeJump` | 0–2,5 s | měřeno, Tab. 11 a 13 |
 | `ExitDelayAfterJump` | 0–1,0 s | měřeno, Tab. 11 a 13 |
-| `ExitStepCapacity` | 1–3 os. | měřeno, sekce 4.1.1 |
+
+`ExitStepCapacity` byla zavedena a **zase odstraněna** — u dveří 900 mm je
+nezávazná, protože kapacitu drží geometrie a steering (sekce 3). Zjištění
+je zaznamenané v `note` u `WidthDoor`.
 
 Tím se `EgressStepTime` z derivovaných physics-informed features mění
 z `TODO: kalibrovat` na hodnotu s empirickým podkladem. Vzorec zůstává
