@@ -1,0 +1,587 @@
+{
+  "cpu_time": "22,5",
+  "startup_time": "0,1",
+  "components_all": 45,
+  "simulation": "ICE3neo",
+  "movement_distance_profile": [
+    {
+      "min": {
+        "distance": "170,76",
+        "name": "ICE3neo_2trida_oospo_1"
+      },
+      "avg": "243,71",
+      "max": {
+        "distance": "312,50",
+        "name": "ICE3neo_2trida"
+      },
+      "profile": "Adult",
+      "count": 82,
+      "stdDev": "31,91"
+    },
+    {
+      "min": {
+        "distance": "174,56",
+        "name": "ICE3neo_2trida_oospo_1"
+      },
+      "avg": "246,06",
+      "max": {
+        "distance": "318,26",
+        "name": "ICE3neo_2trida"
+      },
+      "profile": "Child",
+      "count": 62,
+      "stdDev": "28,43"
+    },
+    {
+      "min": {
+        "distance": "174,73",
+        "name": "ICE3neo_2trida_oospo_1"
+      },
+      "avg": "229,86",
+      "max": {
+        "distance": "273,18",
+        "name": "ICE3neo_2trida"
+      },
+      "profile": "Senior",
+      "count": 60,
+      "stdDev": "25,16"
+    },
+    {
+      "min": {
+        "distance": "176,25",
+        "name": "ICE3neo_2trida_oospo_1"
+      },
+      "avg": "176,95",
+      "max": {
+        "distance": "177,65",
+        "name": "ICE3neo_2trida_oospo_1"
+      },
+      "profile": "Wheelchair",
+      "count": 2,
+      "stdDev": "0,70"
+    },
+    {
+      "min": {
+        "distance": "170,76",
+        "name": "ICE3neo_2trida_oospo_1"
+      },
+      "avg": "239,73",
+      "max": {
+        "distance": "318,26",
+        "name": "ICE3neo_2trida"
+      },
+      "profile": "*all profiles*",
+      "count": 206,
+      "stdDev": "30,30"
+    }
+  ],
+  "version": "2026.2.0715",
+  "completion_times_all": {
+    "average": "583,42",
+    "min": {
+      "name": "ICE3neo_2trida_gastro_1",
+      "time": "113,40"
+    },
+    "stdDev": "169,50",
+    "max": {
+      "name": "ICE3neo_2trida",
+      "time": "849,40"
+    }
+  },
+  "completion_times_profile": [
+    {
+      "min": {
+        "name": "ICE3neo_2trida_oospo_1",
+        "time": "194,62"
+      },
+      "avg": "534,58",
+      "max": {
+        "name": "ICE3neo_2trida",
+        "time": "823,90"
+      },
+      "profile": "Adult",
+      "count": 82,
+      "stdDev": "160,06"
+    },
+    {
+      "min": {
+        "name": "ICE3neo_2trida_gastro_1",
+        "time": "113,40"
+      },
+      "avg": "601,10",
+      "max": {
+        "name": "ICE3neo_2trida",
+        "time": "833,27"
+      },
+      "profile": "Child",
+      "count": 62,
+      "stdDev": "167,60"
+    },
+    {
+      "min": {
+        "name": "ICE3neo_2trida_oospo_1",
+        "time": "276,57"
+      },
+      "avg": "639,31",
+      "max": {
+        "name": "ICE3neo_2trida",
+        "time": "849,40"
+      },
+      "profile": "Senior",
+      "count": 60,
+      "stdDev": "161,30"
+    },
+    {
+      "min": {
+        "name": "ICE3neo_2trida_oospo_1",
+        "time": "277,90"
+      },
+      "avg": "360,99",
+      "max": {
+        "name": "ICE3neo_2trida_oospo_1",
+        "time": "444,07"
+      },
+      "profile": "Wheelchair",
+      "count": 2,
+      "stdDev": "83,09"
+    },
+    {
+      "min": {
+        "name": "ICE3neo_2trida_gastro_1",
+        "time": "113,40"
+      },
+      "avg": "583,42",
+      "max": {
+        "name": "ICE3neo_2trida",
+        "time": "849,40"
+      },
+      "profile": "*all profiles*",
+      "count": 206,
+      "stdDev": "169,50"
+    }
+  ],
+  "movement_distances_all": {
+    "average": "239,73",
+    "min": {
+      "distance": "170,76",
+      "name": "ICE3neo_2trida_oospo_1"
+    },
+    "stdDev": "30,30",
+    "max": {
+      "distance": "318,26",
+      "name": "ICE3neo_2trida"
+    }
+  },
+  "mode": "Steering",
+  "triangles": 864,
+  "room_usage": [
+    {
+      "total_use": 33,
+      "first_in": "27,77",
+      "last_out": "150,93",
+      "room": "Floor 0,0 m->ICE3neo_2trida_celo_up_ramp",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 37,
+      "first_in": "22,30",
+      "last_out": "178,95",
+      "room": "Floor 0,0 m->ICE3neo_2trida_standard_up_right_ramp",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 40,
+      "first_in": "35,88",
+      "last_out": "191,25",
+      "room": "Floor 0,0 m->ICE3neo_2trida_gastro_up_left_1_ramp",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 44,
+      "first_in": "13,90",
+      "last_out": "209,10",
+      "room": "Floor 0,0 m->ICE3neo_2trida_gastro_up_right_1_ramp",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 10,
+      "first_in": "32,73",
+      "last_out": "106,70",
+      "room": "Floor 0,0 m->ICE3neo_2trida_oospo_up_1_ramp",
+      "last_out_name": "ICE3neo_2trida_oospo_1"
+    },
+    {
+      "total_use": 33,
+      "first_in": "27,77",
+      "last_out": "154,57",
+      "room": "Floor 0,0 m->ICE3neo_2trida_celo_VYSTUP",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 37,
+      "first_in": "22,30",
+      "last_out": "183,07",
+      "room": "Floor 0,0 m->ICE3neo_2trida_VYSTUP",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 40,
+      "first_in": "35,88",
+      "last_out": "195,68",
+      "room": "Floor 0,0 m->ICE3neo_2trida_gastro_VYSTUP",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 44,
+      "first_in": "13,90",
+      "last_out": "212,95",
+      "room": "Floor 0,0 m->ICE3neo_2trida_gastro_VYSTUP",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 10,
+      "first_in": "32,73",
+      "last_out": "110,22",
+      "room": "Floor 0,0 m->ICE3neo_2trida_oospo_VYSTUP",
+      "last_out_name": "ICE3neo_2trida_oospo_1"
+    },
+    {
+      "total_use": 206,
+      "first_in": "17,32",
+      "last_out": "849,40",
+      "room": "Floor 0,0 m->LAVKA",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 42,
+      "first_in": "24,20",
+      "last_out": "180,47",
+      "room": "Floor 0,0 m->ICE3neo_2trida_standard_VYSTUP",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 42,
+      "first_in": "24,20",
+      "last_out": "176,75",
+      "room": "Floor 0,0 m->ICE3neo_2trida_standard_up_left_ramp",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 52,
+      "first_in": "0,00",
+      "last_out": "150,93",
+      "room": "Floor 1,5 m->ICE3neo_2trida_celo",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 99,
+      "first_in": "0,00",
+      "last_out": "209,10",
+      "room": "Floor 1,5 m->ICE3neo_2trida_gastro",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 40,
+      "first_in": "0,00",
+      "last_out": "132,53",
+      "room": "Floor 1,5 m->ICE3neo_2trida_oospo",
+      "last_out_name": "ICE3neo_2trida_oospo_1"
+    },
+    {
+      "total_use": 111,
+      "first_in": "0,00",
+      "last_out": "178,95",
+      "room": "Floor 1,5 m->ICE3neo_2trida_standard",
+      "last_out_name": "ICE3neo_2trida"
+    }
+  ],
+  "total_occupants": 206,
+  "scenario": "Default",
+  "door_flow_rates": [
+    {
+      "total_use": 33,
+      "door": "ICE3neo_2trida_celo_up_ramp door 1",
+      "first_in": "27,77",
+      "last_out": "150,93",
+      "flow_avg": "0,27",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 33,
+      "door": "ICE3neo_2trida_celo_up_ramp door 2",
+      "first_in": "27,77",
+      "last_out": "150,93",
+      "flow_avg": "0,27",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 37,
+      "door": "ICE3neo_2trida_standard_up_right_ramp door 1",
+      "first_in": "22,30",
+      "last_out": "178,95",
+      "flow_avg": "0,24",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 37,
+      "door": "ICE3neo_2trida_standard_up_right_ramp door 2",
+      "first_in": "22,30",
+      "last_out": "178,95",
+      "flow_avg": "0,24",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 40,
+      "door": "ICE3neo_2trida_gastro_up_left_1_ramp door 1",
+      "first_in": "35,88",
+      "last_out": "191,25",
+      "flow_avg": "0,26",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 40,
+      "door": "ICE3neo_2trida_gastro_up_left_1_ramp door 2",
+      "first_in": "35,88",
+      "last_out": "191,25",
+      "flow_avg": "0,26",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 44,
+      "door": "ICE3neo_2trida_gastro_up_right_1_ramp door 1",
+      "first_in": "13,90",
+      "last_out": "209,10",
+      "flow_avg": "0,23",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 44,
+      "door": "ICE3neo_2trida_gastro_up_right_1_ramp door 2",
+      "first_in": "13,90",
+      "last_out": "209,10",
+      "flow_avg": "0,23",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 10,
+      "door": "ICE3neo_2trida_oospo_up_1_ramp door 1",
+      "first_in": "32,73",
+      "last_out": "106,70",
+      "flow_avg": "0,14",
+      "last_out_name": "ICE3neo_2trida_oospo_1"
+    },
+    {
+      "total_use": 10,
+      "door": "ICE3neo_2trida_oospo_up_1_ramp door 2",
+      "first_in": "32,73",
+      "last_out": "106,70",
+      "flow_avg": "0,14",
+      "last_out_name": "ICE3neo_2trida_oospo_1"
+    },
+    {
+      "total_use": 206,
+      "door": "Floor 0,0 m->EXIT1",
+      "first_in": "113,40",
+      "last_out": "849,40",
+      "flow_avg": "0,28",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 33,
+      "door": "Floor 0,0 m->ICE3neo_2trida_celo_up_door",
+      "first_in": "31,48",
+      "last_out": "154,57",
+      "flow_avg": "0,27",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 37,
+      "door": "Floor 0,0 m->ICE3neo_2trida_standard_up_right_door",
+      "first_in": "26,12",
+      "last_out": "183,07",
+      "flow_avg": "0,24",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 40,
+      "door": "Floor 0,0 m->ICE3neo_2trida_gastro_up_left_1_door",
+      "first_in": "39,58",
+      "last_out": "195,68",
+      "flow_avg": "0,26",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 44,
+      "door": "Floor 0,0 m->ICE3neo_2trida_gastro_up_right_1_door",
+      "first_in": "17,32",
+      "last_out": "212,95",
+      "flow_avg": "0,22",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 10,
+      "door": "Floor 0,0 m->ICE3neo_2trida_oospo_up_1_door",
+      "first_in": "36,42",
+      "last_out": "110,22",
+      "flow_avg": "0,14",
+      "last_out_name": "ICE3neo_2trida_oospo_1"
+    },
+    {
+      "total_use": 42,
+      "door": "Floor 0,0 m->ICE3neo_2trida_standard_up_left_door",
+      "first_in": "27,80",
+      "last_out": "180,47",
+      "flow_avg": "0,28",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 42,
+      "door": "ICE3neo_2trida_standard_up_left_ramp door 1",
+      "first_in": "24,20",
+      "last_out": "176,75",
+      "flow_avg": "0,28",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 42,
+      "door": "ICE3neo_2trida_standard_up_left_ramp door 2",
+      "first_in": "24,20",
+      "last_out": "176,75",
+      "flow_avg": "0,28",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 0,
+      "door": "Floor 1,5 m->ICE3neo_2trida_down_right",
+      "first_in": "0,00",
+      "last_out": "0,00",
+      "flow_avg": "",
+      "last_out_name": ""
+    },
+    {
+      "total_use": 0,
+      "door": "Floor 1,5 m->ICE3neo_2trida_down_left",
+      "first_in": "0,00",
+      "last_out": "0,00",
+      "flow_avg": "",
+      "last_out_name": ""
+    },
+    {
+      "total_use": 0,
+      "door": "Floor 1,5 m->ICE3neo_2trida_celo_down",
+      "first_in": "0,00",
+      "last_out": "0,00",
+      "flow_avg": "",
+      "last_out_name": ""
+    },
+    {
+      "total_use": 0,
+      "door": "Floor 1,5 m->ICE3neo_2trida_gastro_down_right_1",
+      "first_in": "0,00",
+      "last_out": "0,00",
+      "flow_avg": "",
+      "last_out_name": ""
+    },
+    {
+      "total_use": 0,
+      "door": "Floor 1,5 m->ICE3neo_2trida_gastro_down_left_1",
+      "first_in": "0,00",
+      "last_out": "0,00",
+      "flow_avg": "",
+      "last_out_name": ""
+    },
+    {
+      "total_use": 0,
+      "door": "Floor 1,5 m->ICE3neo_2trida_oospo_down_1",
+      "first_in": "0,00",
+      "last_out": "0,00",
+      "flow_avg": "",
+      "last_out_name": ""
+    },
+    {
+      "total_use": 20,
+      "door": "Floor 1,5 m->PRECHOD_ICE3neo_2trida_celo",
+      "first_in": "27,15",
+      "last_out": "133,88",
+      "flow_avg": "0,19",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 46,
+      "door": "Floor 1,5 m->PRECHOD_ICE3neo_2trida_standard",
+      "first_in": "33,75",
+      "last_out": "170,65",
+      "flow_avg": "0,34",
+      "last_out_name": "ICE3neo_2trida"
+    },
+    {
+      "total_use": 30,
+      "door": "Floor 1,5 m->ICE3neo_2trida_gastro_PRECHOD",
+      "first_in": "19,70",
+      "last_out": "132,53",
+      "flow_avg": "0,27",
+      "last_out_name": "ICE3neo_2trida_oospo_1"
+    }
+  ],
+  "movement_distances_behavior": [
+    {
+      "min": {
+        "distance": "170,76",
+        "name": "ICE3neo_2trida_oospo_1"
+      },
+      "avg": "239,73",
+      "max": {
+        "distance": "318,26",
+        "name": "ICE3neo_2trida"
+      },
+      "count": 206,
+      "behavior": "Goto Any Exit",
+      "stdDev": "30,30"
+    },
+    {
+      "min": {
+        "distance": "170,76",
+        "name": "ICE3neo_2trida_oospo_1"
+      },
+      "avg": "239,73",
+      "max": {
+        "distance": "318,26",
+        "name": "ICE3neo_2trida"
+      },
+      "count": 206,
+      "behavior": "*all behaviors*",
+      "stdDev": "30,30"
+    }
+  ],
+  "components_doors": 28,
+  "completion_times_behavior": [
+    {
+      "min": {
+        "name": "ICE3neo_2trida_gastro_1",
+        "time": "113,40"
+      },
+      "avg": "583,42",
+      "max": {
+        "name": "ICE3neo_2trida",
+        "time": "849,40"
+      },
+      "count": 206,
+      "behavior": "Goto Any Exit",
+      "stdDev": "169,50"
+    },
+    {
+      "min": {
+        "name": "ICE3neo_2trida_gastro_1",
+        "time": "113,40"
+      },
+      "avg": "583,42",
+      "max": {
+        "name": "ICE3neo_2trida",
+        "time": "849,40"
+      },
+      "count": 206,
+      "behavior": "*all behaviors*",
+      "stdDev": "169,50"
+    }
+  ]
+}

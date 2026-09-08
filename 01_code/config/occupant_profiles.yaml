@@ -444,6 +444,44 @@ profiles:
 # Pathfinder misto nej pripusti prostup. Je to tedy omezeni solveru,
 # ne modelu, a stoji za nahlaseni Thunderheadu.
 #
+# PODIL DISTRIBUCE SIREK NA ARTEFAKTU - overeno na naznak uzivatele,
+# ze to pusobi rozdeleni sirky ramen, ne geometrie. Castecne potvrzeno.
+# Sirka ramen nastavena jako KONSTANTA rovna stredu rozdeleni (42,5 cm,
+# tedy stred unif 35-50), merene stejnou metodou:
+#
+#   populace                     sirek  snimku  paru  nejhorsi   RSET
+#   unif 35-50 + siroke             96      98   195      96 %  440,2
+#   KONST 42,5 + siroke              4      68    93      99 %  425,1
+#   unif 35-50, bez sirokych        98      20    29      79 %  424,7
+#   KONST 42,5, bez sirokych         2      11    14      68 %  420,0
+#
+# Kontrola spravnosti experimentu: radky "bez sirokych" vysly bitove
+# shodne se zakladnim modelem bez injektaze, jak maji.
+#
+# CO Z TOHO PLATI:
+#   - konstantni sirka PULI pocet paru, shodnym faktorem v obou
+#     situacich: 195 -> 93 a 29 -> 14, oboji -52 %. Distribuce tedy
+#     skutecne pusobi.
+#   - mix velikosti pusobi asi 3x silneji: odebrani sirokych profilu
+#     srazi pary o 85 % (195 -> 29 i 93 -> 14).
+#   - ANI JEDNO TO NEODSTRANI. Nejcistsi mozna populace - jedna sirka
+#     42,5 cm, zadne siroke profily, dve velikosti v modelu - ma stale
+#     11 snimku, 14 paru a nejhorsi prekryv 68 %.
+#   - konstantni sirka snizuje FREKVENCI, ne zavaznost: nejhorsi
+#     prekryv se sirokymi profily naopak stoupl z 96 na 99 %.
+#
+# Prava pricina tedy zustava sirka ulicky; distribuce a mix velikosti
+# jen modeluji, jak casto se pat spusti. Vysvetleni, ze pri ruznych
+# polomerech se agenti pri mijeni rozhoduji nekonzistentne (uzky vjede
+# do mezery, kterou sirsi neprojde), je INTERPRETACE, ne mereni.
+#
+# KONSTANTNI SIRKU NEZAVADET JAKO OPRAVU. Neni zdarma: RSET klesne
+# 440,2 -> 425,1 s, tedy o 3,4 %, prestoze stredni hodnota je v obou
+# pripadech 42,5 cm. Ten rozdil nedela artefakt, ale ROZPTYL SIREK jako
+# realna fyzika - agenti u 50 cm vyrabeji ve dverich horsi hrdlo, nez
+# jake da 42,5 cm vsem. Potlacit ho kvuli vizualnimu artefaktu by
+# znamenalo zaplatit fyzikou za vzhled.
+#
 # DOPAD NA RSET NEVYCISLEN. Artefakt je ve fazi do 230 s, kdy se
 # vyprazdnuje vlak, a v ni serializuje tok dvere, ne ulicka (rozsireni
 # lavky 2,5x zmenilo RSET o 2,6 %). Tvrdit, ze na RSET nema vliv, by

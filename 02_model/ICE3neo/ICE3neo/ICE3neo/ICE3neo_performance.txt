@@ -1,0 +1,31 @@
+FUNCTION                       RUN TIME      PERCENT     COUNT     
+-----------------------------  ------------  ----------  ----------
+STEERING CALC                       8,826 s  ( 39,16 %)       33981
+UPDATE LOCATION                     3,559 s  ( 15,79 %)       33981
+UPDATE AI                           3,469 s  ( 15,39 %)       33981
+UPDATE NODES                        2,684 s  ( 11,91 %)       33982
+WRITE OUTPUT                        1,535 s  (  6,81 %)       33983
+UPDATE OCC FINDER                   0,844 s  (  3,74 %)       67962
+WRITE SNAPSHOT                      0,247 s  (  1,10 %)       33981
+STARTUP                             0,110 s  (  0,49 %)           1
+findRotColWalls                     0,096 s  (  0,42 %)       26087
+CYCLE BREAKER                       0,044 s  (  0,19 %)        1699
+INIT                                0,030 s  (  0,14 %)           1
+SCRIPT                              0,025 s  (  0,11 %)       33983
+SHRINK INTERNAL EDGES               0,015 s  (  0,07 %)           1
+UPDATE ATTRACTORS                   0,012 s  (  0,05 %)       33981
+UPDATE AE TEAMS                     0,009 s  (  0,04 %)       33981
+DTD                                 0,008 s  (  0,04 %)          18
+UPDATE DOORS                        0,005 s  (  0,02 %)       33981
+UPDATE ELEVATORS                    0,005 s  (  0,02 %)       33981
+RENDERER                            0,005 s  (  0,02 %)       33982
+UPDATE OCC GROUPS                   0,004 s  (  0,02 %)       33981
+UPDATE OCC SOURCES                  0,004 s  (  0,02 %)       33981
+UPDATE OCCTARGET RESERVATIONS       0,004 s  (  0,02 %)       33981
+CALLBACK                            0,003 s  (  0,02 %)       33982
+UPDATE SUBUNITS                     0,003 s  (  0,01 %)       33981
+UPDATE TRIMMED EDGES                0,003 s  (  0,01 %)       33982
+UPDATE DENSITY FIELD                0,002 s  (  0,01 %)         850
+UPDATE DENSITY REGIONS              0,001 s  (  0,00 %)         851
+-----------------------------  ------------  ----------  ----------
+SIMULATION                         22,538 s  (100,00 %)           1

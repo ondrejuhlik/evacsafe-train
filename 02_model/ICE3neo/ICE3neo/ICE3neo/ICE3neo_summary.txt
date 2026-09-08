@@ -1,0 +1,107 @@
+
+***SUMMARY***SUMMARY***SUMMARY***SUMMARY***SUMMARY***
+
+Simulation:         ICE3neo
+Scenario:           Default
+Version:            2026.2.0715
+Mode:               Steering
+Total Occupants:    206
+
+
+Completion Times for All Occupants (s):
+  Min:              113,4 "ICE3neo_2trida_gastro_1"
+  Max:              849,4 "ICE3neo_2trida"
+  Average:          583,4
+  StdDev:           169,5
+
+Completion Times by Behavior (s):
+       Behavior	Count	  Min	                 Min_Name	  Max	        Max_Name	  Avg	StdDev
+  Goto Any Exit	  206	113,4	"ICE3neo_2trida_gastro_1"	849,4	"ICE3neo_2trida"	583,4	 169,5
+*all behaviors*	  206	113,4	"ICE3neo_2trida_gastro_1"	849,4	"ICE3neo_2trida"	583,4	 169,5
+
+Completion Times by Profile (s):
+       Profile	Count	  Min	                 Min_Name	  Max	                Max_Name	  Avg	StdDev
+         Adult	   82	194,6	 "ICE3neo_2trida_oospo_1"	823,9	        "ICE3neo_2trida"	534,6	 160,1
+         Child	   62	113,4	"ICE3neo_2trida_gastro_1"	833,3	        "ICE3neo_2trida"	601,1	 167,6
+        Senior	   60	276,6	 "ICE3neo_2trida_oospo_1"	849,4	        "ICE3neo_2trida"	639,3	 161,3
+    Wheelchair	    2	277,9	 "ICE3neo_2trida_oospo_1"	444,1	"ICE3neo_2trida_oospo_1"	361,0	  83,1
+*all profiles*	  206	113,4	"ICE3neo_2trida_gastro_1"	849,4	        "ICE3neo_2trida"	583,4	 169,5
+
+Travel Distances for All Occupants (m):
+  Min:              170,8 "ICE3neo_2trida_oospo_1"
+  Max:              318,3 "ICE3neo_2trida"
+  Average:          239,7
+  StdDev:            30,3
+
+Movement Distance by Behavior (m):
+       Behavior	Count	  Min	                Min_Name	  Max	        Max_Name	  Avg	StdDev
+  Goto Any Exit	  206	170,8	"ICE3neo_2trida_oospo_1"	318,3	"ICE3neo_2trida"	239,7	  30,3
+*all behaviors*	  206	170,8	"ICE3neo_2trida_oospo_1"	318,3	"ICE3neo_2trida"	239,7	  30,3
+
+Movement Distance by Profile (m):
+       Profile	Count	  Min	                Min_Name	  Max	                Max_Name	  Avg	StdDev
+         Adult	   82	170,8	"ICE3neo_2trida_oospo_1"	312,5	        "ICE3neo_2trida"	243,7	  31,9
+         Child	   62	174,6	"ICE3neo_2trida_oospo_1"	318,3	        "ICE3neo_2trida"	246,1	  28,4
+        Senior	   60	174,7	"ICE3neo_2trida_oospo_1"	273,2	        "ICE3neo_2trida"	229,9	  25,2
+    Wheelchair	    2	176,2	"ICE3neo_2trida_oospo_1"	177,6	"ICE3neo_2trida_oospo_1"	176,9	   0,7
+*all profiles*	  206	170,8	"ICE3neo_2trida_oospo_1"	318,3	        "ICE3neo_2trida"	239,7	  30,3
+
+[Components] All:   45
+[Components] Doors: 28
+Triangles:          864
+Startup Time:       0,1s
+CPU Time:           22,5s
+
+Door Flow Rates:
+                                              Door	First_In	Last_Out	         Last_Out_Name	Total_Use	 Flow_Avg
+                                                  	     (s)	     (s)	                      	   (pers)	 (pers/s)
+                ICE3neo_2trida_celo_up_ramp door 1	    27,8	   150,9	        ICE3neo_2trida	       33	     0,27
+                ICE3neo_2trida_celo_up_ramp door 2	    27,8	   150,9	        ICE3neo_2trida	       33	     0,27
+      ICE3neo_2trida_standard_up_right_ramp door 1	    22,3	   179,0	        ICE3neo_2trida	       37	     0,24
+      ICE3neo_2trida_standard_up_right_ramp door 2	    22,3	   179,0	        ICE3neo_2trida	       37	     0,24
+       ICE3neo_2trida_gastro_up_left_1_ramp door 1	    35,9	   191,3	        ICE3neo_2trida	       40	     0,26
+       ICE3neo_2trida_gastro_up_left_1_ramp door 2	    35,9	   191,3	        ICE3neo_2trida	       40	     0,26
+      ICE3neo_2trida_gastro_up_right_1_ramp door 1	    13,9	   209,1	        ICE3neo_2trida	       44	     0,23
+      ICE3neo_2trida_gastro_up_right_1_ramp door 2	    13,9	   209,1	        ICE3neo_2trida	       44	     0,23
+             ICE3neo_2trida_oospo_up_1_ramp door 1	    32,7	   106,7	ICE3neo_2trida_oospo_1	       10	     0,14
+             ICE3neo_2trida_oospo_up_1_ramp door 2	    32,7	   106,7	ICE3neo_2trida_oospo_1	       10	     0,14
+                                Floor 0,0 m->EXIT1	   113,4	   849,4	        ICE3neo_2trida	      206	     0,28
+          Floor 0,0 m->ICE3neo_2trida_celo_up_door	    31,5	   154,6	        ICE3neo_2trida	       33	     0,27
+Floor 0,0 m->ICE3neo_2trida_standard_up_right_door	    26,1	   183,1	        ICE3neo_2trida	       37	     0,24
+ Floor 0,0 m->ICE3neo_2trida_gastro_up_left_1_door	    39,6	   195,7	        ICE3neo_2trida	       40	     0,26
+Floor 0,0 m->ICE3neo_2trida_gastro_up_right_1_door	    17,3	   213,0	        ICE3neo_2trida	       44	     0,22
+       Floor 0,0 m->ICE3neo_2trida_oospo_up_1_door	    36,4	   110,2	ICE3neo_2trida_oospo_1	       10	     0,14
+ Floor 0,0 m->ICE3neo_2trida_standard_up_left_door	    27,8	   180,5	        ICE3neo_2trida	       42	     0,28
+       ICE3neo_2trida_standard_up_left_ramp door 1	    24,2	   176,8	        ICE3neo_2trida	       42	     0,28
+       ICE3neo_2trida_standard_up_left_ramp door 2	    24,2	   176,8	        ICE3neo_2trida	       42	     0,28
+            Floor 1,5 m->ICE3neo_2trida_down_right	     0,0	     0,0	                      	        0	         
+             Floor 1,5 m->ICE3neo_2trida_down_left	     0,0	     0,0	                      	        0	         
+             Floor 1,5 m->ICE3neo_2trida_celo_down	     0,0	     0,0	                      	        0	         
+   Floor 1,5 m->ICE3neo_2trida_gastro_down_right_1	     0,0	     0,0	                      	        0	         
+    Floor 1,5 m->ICE3neo_2trida_gastro_down_left_1	     0,0	     0,0	                      	        0	         
+          Floor 1,5 m->ICE3neo_2trida_oospo_down_1	     0,0	     0,0	                      	        0	         
+          Floor 1,5 m->PRECHOD_ICE3neo_2trida_celo	    27,2	   133,9	        ICE3neo_2trida	       20	     0,19
+      Floor 1,5 m->PRECHOD_ICE3neo_2trida_standard	    33,8	   170,7	        ICE3neo_2trida	       46	     0,34
+        Floor 1,5 m->ICE3neo_2trida_gastro_PRECHOD	    19,7	   132,5	ICE3neo_2trida_oospo_1	       30	     0,27
+
+Room Usage:
+                                              Room	First_In	Last_Out	         Last_Out_Name	Total_Use
+                                                  	     (s)	     (s)	                      	   (pers)
+          Floor 0,0 m->ICE3neo_2trida_celo_up_ramp	    27,8	   150,9	        ICE3neo_2trida	       33
+Floor 0,0 m->ICE3neo_2trida_standard_up_right_ramp	    22,3	   179,0	        ICE3neo_2trida	       37
+ Floor 0,0 m->ICE3neo_2trida_gastro_up_left_1_ramp	    35,9	   191,3	        ICE3neo_2trida	       40
+Floor 0,0 m->ICE3neo_2trida_gastro_up_right_1_ramp	    13,9	   209,1	        ICE3neo_2trida	       44
+       Floor 0,0 m->ICE3neo_2trida_oospo_up_1_ramp	    32,7	   106,7	ICE3neo_2trida_oospo_1	       10
+           Floor 0,0 m->ICE3neo_2trida_celo_VYSTUP	    27,8	   154,6	        ICE3neo_2trida	       33
+                Floor 0,0 m->ICE3neo_2trida_VYSTUP	    22,3	   183,1	        ICE3neo_2trida	       37
+         Floor 0,0 m->ICE3neo_2trida_gastro_VYSTUP	    35,9	   195,7	        ICE3neo_2trida	       40
+         Floor 0,0 m->ICE3neo_2trida_gastro_VYSTUP	    13,9	   213,0	        ICE3neo_2trida	       44
+          Floor 0,0 m->ICE3neo_2trida_oospo_VYSTUP	    32,7	   110,2	ICE3neo_2trida_oospo_1	       10
+                                Floor 0,0 m->LAVKA	    17,3	   849,4	        ICE3neo_2trida	      206
+       Floor 0,0 m->ICE3neo_2trida_standard_VYSTUP	    24,2	   180,5	        ICE3neo_2trida	       42
+ Floor 0,0 m->ICE3neo_2trida_standard_up_left_ramp	    24,2	   176,8	        ICE3neo_2trida	       42
+                  Floor 1,5 m->ICE3neo_2trida_celo	     0,0	   150,9	        ICE3neo_2trida	       52
+                Floor 1,5 m->ICE3neo_2trida_gastro	     0,0	   209,1	        ICE3neo_2trida	       99
+                 Floor 1,5 m->ICE3neo_2trida_oospo	     0,0	   132,5	ICE3neo_2trida_oospo_1	       40
+              Floor 1,5 m->ICE3neo_2trida_standard	     0,0	   179,0	        ICE3neo_2trida	      111
+

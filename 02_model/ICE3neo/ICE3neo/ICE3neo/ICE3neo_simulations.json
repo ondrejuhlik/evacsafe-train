@@ -1,0 +1,22 @@
+{
+  "runningScenarios": {
+    "Default": {
+      "variations": [
+        {
+          "inputFile": "..\\ICE3neo.pth",
+          "resultsFile": "ICE3neo.pfr"
+        }
+      ]
+    }
+  },
+  "availableScenarios": {
+    "Default": {
+      "variations": [
+        {
+          "inputFile": "..\\ICE3neo.pth",
+          "resultsFile": "ICE3neo.pfr"
+        }
+      ]
+    }
+  }
+}
