@@ -391,6 +391,68 @@ profiles:
 # ------------------------------------------------------------
 
 # ------------------------------------------------------------
+# ZNAMY ARTEFAKT: PROSTUPOVANI OSOB V ULICCE VAGONU
+# ------------------------------------------------------------
+# Osoby se v ulicce vagonu vzajemne PROSTUPUJI az z 96 %. Neni to
+# stlaceni. Merene z trasy vsech 167 osob (PRINT_EXTRA_OUTPUT 1), jen
+# aktivni osoby, parove vzdalenosti v kazdem kroku:
+#
+#   nejhorsi pripad: stredy 2,4 cm pri nominalnim souctu polomeru
+#   53,9 cm = 96 % prekryv. Porusen stlaceny limit 34,6 cm I geometry
+#   dno 41,5 cm, coz je absolutni minimum. 98 ze 442 snimku, 195 paru.
+#
+# ZE TO NENI SQUEEZE - tri nezavisle doklady:
+#   - squeeze 0,60 by dovolil nejbliz 34,6 cm
+#   - poruseny je i geometryRadius, pod ktery jit nelze
+#   - sweep squeeze (0,70 / 0,85 / 1,00) na pocet prekryvu nema vliv
+#
+# ZE TO NEZPUSOBILA INJEKTAZ PROFILU:
+#   bez injektaze 20 snimku, nejhorsi 79 %, Default + Default
+#   s injektazi   98 snimku, nejhorsi 96 %
+#   Injektaz to zpetinasobila, protoze pridala sirsi tela, ale
+#   artefakt existoval predtim.
+#
+# PRICINA JE SIRKA ULICKY. Merene po 5 cm rezech navmesh, nejsirsi
+# souvisly volny pruh v y:
+#   min 45,0 cm | 5. pct 53,0 | median 160,0 | max 275,1 cm
+# Kdo projde vedle sebe (z 491 rezu vagonu standard):
+#   jedna osoba 42,7 cm          potreba  42,7 cm -> 491 z 491
+#   dva prumerni dospeli         potreba  85,4 cm -> 309 z 491
+#   nesouci dite + dospely       potreba 104,7 cm -> 271 z 491
+#   berle + dospely              potreba 113,7 cm -> 264 z 491
+# Ve 37-54 % delky ulicky se dva lide nemohou minout. Podpis v datech:
+# v 65 z 98 poruseni jedna osoba STOJI (0,00-0,11 m/s) a druha ji
+# projde skrz. Pathfinder voli mezi uvaznutim a prostupem a voli prostup.
+#
+# ZADNY PARAMETR TO NERESI - merene:
+#   varianta                snimku  paru  nejhorsi   RSET
+#   zaklad                      98   195      96 %  440,2
+#   reactive_steering 0          0     0       0 %  (207,4) UVAZLO
+#   inertia 0                 3505  3507      95 %  (350,9) UVAZLO
+#   path_cleanup ALWAYS         98   195      96 %  440,2  bez vlivu
+#   force_separation 1         117   246      99 %  455,7  HORSI
+#   COLLISION_RESPONSE_TIME    104   196      96 %  438,7  bez vlivu
+#     1,5 -> 0,3 s (klic overene prijat, params hlasi 0,30)
+#
+# Varianty s nulou u reactive_steering a inertia dobehly na max_time
+# 3600 s, tedy osoby uvaznou - ta nula u prekryvu neni uspech, je to
+# zablokovany model. force_separation 1 je proti intuici HORSI v obou
+# smerech, takze zustava 0.
+#
+# GEOMETRIE PRITOM NENI CHYBNA: ulicka 45-53 cm u podlahy mezi sedadly
+# odpovida skutecnemu vozu. Chybi vynuceni jednoradeho pruchodu;
+# Pathfinder misto nej pripusti prostup. Je to tedy omezeni solveru,
+# ne modelu, a stoji za nahlaseni Thunderheadu.
+#
+# DOPAD NA RSET NEVYCISLEN. Artefakt je ve fazi do 230 s, kdy se
+# vyprazdnuje vlak, a v ni serializuje tok dvere, ne ulicka (rozsireni
+# lavky 2,5x zmenilo RSET o 2,6 %). Tvrdit, ze na RSET nema vliv, by
+# ale vyzadovalo doklad, ktery nemame. TODO: pokud se ukaze potreba,
+# porovnat proti variante s ulickou modelovanou jako samostatna uzka
+# mistnost, kde je jednorady pruchod vynuceny geometrii.
+# ------------------------------------------------------------
+
+# ------------------------------------------------------------
 # PROSTUPOVANI OSOB A KDE SE FRONTA OPRAVDU TVORI
 # ------------------------------------------------------------
 # Pozorovani z animace: osoby prochazi skrze sebe a siroke profily se
