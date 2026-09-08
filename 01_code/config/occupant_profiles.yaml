@@ -183,6 +183,97 @@ profiles:
     jump_delay_before: 2.0
     jump_delay_after: 1.0
 
+  # ----------------------------------------------------------
+  # Dva pomocne typy z Tab. 13 - nejsou vekova skupina, ale situace.
+  # Oba maji rychlost 0,94 m/s, ale POZOR: shoda cisel je nahoda a
+  # provenience se lisi, takze se nesmi slucovat. Viz speed_density.
+  # Ramena jsou u obou KONSTANTA, ne distribuce: publikace randomizovala
+  # sirku ramen jen u "Without limitations", u ostatnich typu pouzila
+  # stredni hodnotu, aby se vyhnula "undesirable randomization effects".
+  # ----------------------------------------------------------
+  carrying_toddler:
+    pathfinder_name: "Carrying a toddler"
+    speed:
+      distribution: constant
+      value: 0.94
+      unit: "m/s"
+      provenance: measured
+      source: >
+        Najmanova Tab. 13. Hodnota je ZDEDENA od dospelych bez omezeni -
+        publikace 4.1.3: "the speed of an adult is not significantly
+        influenced by the carried toddler".
+      note: >
+        Je to tedy rychlost MERENA V ULICCE, ktera uz nese vliv hustoty.
+    shoulder_width:
+      distribution: constant
+      value: 62.0
+      unit: "cm"
+      provenance: measured
+      source: "Najmanova Tab. 13 - mereno na miste u ucastniku zkousek."
+    speed_density: constant    # SFPE VYPNUTA - viz nize
+    speed_density_reason: >
+      Publikace 4.1.3 vyslovne: zpomaleni nema vzniknout z hustoty, ale
+      "because of the greater width of an adult+toddler pair, which results
+      in an increase in the number of conflicts". Zapnuti SFPE by zde
+      pocitalo kongesci dvakrat.
+    squeeze_factor: 0.6       # default 0.7, Tab. 13 pozn. c
+    min_diameter: 0.5         # default 0.33 m, Tab. 13 pozn. c
+    squeeze_reason: >
+      "body mass is flexible due to the possible change in a child's
+      position" - telo neni stlacitelne jako u samotne osoby.
+    jump_delay_before: 1.5
+    jump_delay_after: 0.5
+    jump_delay_height: 0.750  # vyska, pri ktere byla zpozdeni MERENA
+    jump_delay_total_1000mm: 2.7
+    jump_delay_note: >
+      1,5 / 0,5 s plati pro 750 mm (Tab. 11). Nas model ma 1000 mm, kde
+      z extrapolace sklonem 2,6 s/m vychazi celkem 2,7 s. Viz
+      05_docs/exit_delay.md sekce 3b - je to EXTRAPOLACE, ne mereni.
+
+  # ----------------------------------------------------------
+  with_disabilities:
+    pathfinder_name: "With disabilities"
+    speed:
+      distribution: truncated_normal
+      mean: 0.94
+      std: 0.30
+      unit: "m/s"
+      provenance: measured
+      source: >
+        Boyce et al. (1999) pres Najmanova Tab. 13 a 4.1.3 - VOLNA rychlost
+        osob s berlemi, stredni 0,94 m/s, sigma 0,30 m/s.
+      note: >
+        Numericky stejna jako u nesouciho ditete, ale je to VOLNA rychlost
+        z literatury, nikoli merena v ulicce. Proto opacne nastaveni
+        speed_density. Zkraceni publikace neudava.
+        Publikace sama rychlost nerandomizovala (pouzila stredni hodnotu,
+        protoze mela jen par agentu tohoto typu) - distribuce je NASE
+        odchylka, opodstatnena tim, ze u nas je agentu radove vic a
+        populacni rozptyl je zamerne vstup do WSstd.
+    shoulder_width:
+      distribution: constant
+      value: 71.0
+      unit: "cm"
+      provenance: measured
+      source: "Najmanova Tab. 13 - mereno na miste."
+    speed_density: sfpe       # SFPE ZAPNUTA, stejne jako deti a seniori
+    speed_density_reason: >
+      "As with Children and Seniors, the SFPE remained ON" - volna rychlost
+      hustotu neobsahuje, takze ji krivka doplnit ma.
+    squeeze_factor: 0.6       # default 0.7, Tab. 13 pozn. c
+    min_diameter: 0.5         # default 0.33 m, Tab. 13 pozn. c
+    squeeze_reason: >
+      "pedestrian width is greater only in the lateral direction for people
+      with crutches" - sirka je dana jen v jednom smeru.
+    jump_delay_before: 1.5
+    jump_delay_after: 0.75
+    jump_delay_height: 0.750
+    jump_delay_total_1000mm: 2.9
+    jump_delay_note: >
+      1,5 / 0,75 s plati pro 750 mm (Tab. 11); pro 1000 mm celkem 2,9 s
+      extrapolaci. Ucastnik zkousek byl jeden, s berlemi a instruovany
+      aktivne nepouzivat jednu nohu - zpozdeni je tedy z n=1.
+
 # ------------------------------------------------------------
 # VOZICKARI (profil OOSPO) - NEEVAKUUJI
 # ------------------------------------------------------------
@@ -225,21 +316,18 @@ profiles:
 # ------------------------------------------------------------
 
 # ------------------------------------------------------------
-# CO ZUSTAVA MIMO TYTO TRI PROFILY
+# STAV POKRYTI TAB. 13
 # ------------------------------------------------------------
-# Najmanova ma odmerene i dva pomocne typy, ktere nejsou vekova skupina,
-# ale situace. Nechavam je zde zaznamenane, aby se na ne nezapomnelo:
+# Vsech pet typu z Tab. 13 publikace je nyni definovano vyse. Zbyva jen
+# rozhodnout SLOZENI populace, tedy s jakymi podily se maji vzorkovat:
+# features RatioPRM a RatioLuggage v features_train.yaml zatim nejsou
+# vzorkovane, takze pomocne typy sice existuji, ale do scenaru se
+# nedostanou. Az se zacnou vzorkovat, dostanou fyzikalni kanal.
 #
-#   dospely nesouci dite: ramena 62 cm, rychlost 0,94 m/s, speed_density
-#     constant, zpozdeni 1,5 / 0,5 s
-#   osoba s omezenou pohyblivosti (berle, jedna noha nepouzivana):
-#     ramena 71 cm, rychlost 0,94 m/s, speed_density sfpe, zpozdeni
-#     1,5 / 0,75 s
-#
-# Publikace u nich navic upravila stlacitelnost (squeeze factor 0,7 ->
-# 0,6) a minimalni prumer (0,33 -> 0,5 m), protoze sirka je u nich dana
-# jen v jednom smeru a telo neni stlacitelne jako u samotne osoby.
-#
-# Odpovidajici features RatioPRM a RatioLuggage v features_train.yaml
-# uz existuji; az se tyto typy zavedou, dostanou fyzikalni kanal.
+# Referencni slozeni experimentu (Tab. 2 publikace) pro orientaci:
+#   bez omezeni vc. adolescentu 76 %, deti 3-10 let 10 %,
+#   nesouci dite 4 %, seniori 8 %, s omezenim 2 %
+# Nepouzivat jako rozsah pro vzorkovani - je to jeden konkretni vzorek
+# ucastniku zkousek, ne normativni podklad. TODO: normativni nebo
+# statisticky podklad pro slozeni cestujicich ve vysokorychlostni souprave.
 # ------------------------------------------------------------
