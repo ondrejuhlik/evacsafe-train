@@ -316,6 +316,46 @@ profiles:
 # ------------------------------------------------------------
 
 # ------------------------------------------------------------
+# PROC KRUH A NE POLYGON U SIROKYCH PROFILU
+# ------------------------------------------------------------
+# Obdelnikovy pudorys je pro nesouci dite a berle VERNEJSI - ta nadmerna
+# sirka je jen lateralni. V teto geometrii ale selze, a to ze dvou
+# nezavislych duvodu, oba merene.
+#
+# 1) NESTACI TO ROZMEROVE. Svetlost u sedaci pozice po stranach:
+#      +x / -x (roztec sedadel)  26,3 / 26,7 cm  -> kruh max 52,6 cm
+#      +y (k ose)                30,5 cm min
+#      -y (k okenu)              28,8 cm min     -> obdelnik max 57,6 cm
+#    Obdelnik 45x71 presahuje u 38 ze 76 osob, tedy presne u sedadel u
+#    okna. Polygon prida 5 cm, ne potrebnych 10 az 19.
+#
+# 2) ROZBIJE POHYB. Rozhoduje TYP presahu:
+#      kruh 71 cm, vsech 167 osob:  "163 Overlapping Occupants"
+#                                   -> Did not Complete: 2 (jen parkovani)
+#      poly 71x45, 10 osob:         "6 Occupants overlap boundaries"
+#                                   -> Did not Complete: 16
+#      poly 71x45, 33 osob:         -> Did not Complete: 73
+#    Kruh presahuje JINOU OSOBU a Pathfinder je rozestrci. Polygon
+#    presahuje HRANICI GEOMETRIE a to je nevratne - agent stoji mimo
+#    navmesh a blokuje i ostatni (u 20 % uvizlo 38 kruhovych osob za 33
+#    polygonovymi). lateral=true/false nemelo zadny ucinek, bitove shodne.
+#
+# Pricina je implementacni: stlacitelnost je v Pathfinderu vlastnost
+# CYLINDRU (geomdiameter, MIN_SQUEEZE_FACTOR_CONST). Polygon je tuhy,
+# takze kde se kruh protlaci deformaci, polygon zasekne.
+#
+# Tim je zpetne vysvetleno, proc publikace zvolila kruh + squeeze 0,6 +
+# min. prumer 0,5 misto zmeny tvaru, prestoze o lateralnosti vedela:
+# "pedestrian width is greater only in the lateral direction". Nebyla to
+# zkratka, byl to jediny mechanismus, ktery v Pathfinderu drzi.
+#
+# ZAVER: 62 a 71 cm nechat jako KRUH. Hlaska "Overlapping Occupants" je
+# kosmeticka a sama se vyresi. Zadna sedaci pozice nedokaze pojmout kruh
+# 71 cm bez presahu (nejlepsi pozice ma 28,3 cm, tedy 56,6 cm), takze
+# presah u tehto profilu je nevyhnutelny a nema smysl s nim bojovat.
+# ------------------------------------------------------------
+
+# ------------------------------------------------------------
 # STROP SIRKY RAMEN DANY GEOMETRII VOZIDLA - 51,3 cm
 # ------------------------------------------------------------
 # Horni hranice 58 cm z Tab. 13 pozn. a JE V TETO GEOMETRII NEPOUZITELNA.
