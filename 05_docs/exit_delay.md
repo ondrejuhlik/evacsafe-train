@@ -268,6 +268,42 @@ scénářích). Přebíráme-li tuto kalibraci, dědíme i její optimismus.
 
 ### Varianta A — po profilech, věrná experimentu
 
+**Rozhodnuto:** tři věkové skupiny (děti / dospělí / senioři), dělení podle
+pohlaví zamítnuto. Závazná podoba profilů včetně rozdělení rychlosti a šířky
+ramen je v [`01_code/config/occupant_profiles.yaml`](../01_code/config/occupant_profiles.yaml).
+
+| profil | rychlost [m/s] | ramena [cm] | speed–density | zdržení před/po [s] |
+|---|---|---|---|---|
+| děti 3–10 | 1,32 ± 0,40 ⟨0,52; 2,12⟩ | 28,5 ± 3,5 ⟨25; 32⟩ | SFPE | 2,5 / 0,5 |
+| dospělí 11–60 | 0,95 ± 0,25 ⟨0,64; 1,56⟩ | 45,7 ± 5,0 ⟨38; 58⟩ | **konstantní** | 0 / 0 |
+| senioři 61+ | 0,70 ± 0,20 ⟨0,30; 1,10⟩ | 40,0 ± 4,4 ⟨31,2; 48,8⟩ | SFPE | 2,0 / 1,0 |
+
+Všechna rozdělení jsou zkrácená normální. Co je měřené a co dopočítané:
+
+| hodnota | provenience |
+|---|---|
+| dospělí: rychlost i ramena, obě zkrácení | **měřeno** (Najmanová Tab. 13) |
+| děti: rychlost i σ | **měřeno** (Hamilton et al. 2017) |
+| děti: ramena | **konstrukce** — z dvou hodnot 25 a 32 cm jako střed a polorozsah |
+| senioři: střední rychlost 0,70 a ramena 40 cm | **měřeno** |
+| senioři: obě σ | **konstrukce** — z variačního koeficientu (0,283 pro rychlost, 0,109 pro ramena) |
+
+Dolní hranice rychlosti seniorů je zvednutá z −2 σ přesně na **0,30 m/s**,
+tedy na hard filtr `WS_MIN_PHYSICAL`, aby vzorkování nevyrobilo řádek, který
+by filtr pak zahodil.
+
+#### Past, na kterou pozor: dvojí počítání kongesce
+
+Rychlost dospělých 0,95 m/s je **měřená v uličce během zkoušek**, takže už
+v sobě nese vliv front a lokální hustoty. Proto má `speed_density: constant`,
+tedy **SFPE křivku vypnutou**. Kdyby se u ní SFPE zapnula, kongesce by se
+počítala dvakrát a RSET by vyšel nadhodnocený.
+
+Rychlosti dětí a seniorů jsou naopak **volné** rychlosti z literatury — u těch
+SFPE křivka platit má. Ta asymetrie není nedodělek, je záměr publikace.
+
+#### Původní tabulka publikace (pro srovnání)
+
 Podle Tabulky 13 publikace, včetně rychlostí a šířek ramen:
 
 | profil | šířka ramen [cm] | rychlost [m/s] | speed–density | před [s] | po [s] |

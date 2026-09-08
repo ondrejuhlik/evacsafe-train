@@ -1,0 +1,204 @@
+# ============================================================
+# occupant_profiles.yaml - profily osob pro Pathfinder
+#
+# Tri vekove skupiny: deti / dospeli / seniori. Rozhodnuti uzivatele -
+# deleni podle pohlavi zamitnuto, protoze zdroj (Najmanova et al. 2022)
+# parametry po pohlavi nerozlisuje pres 46 zen a 45 muzu ve vzorku, a
+# mechanicky u nasich rozmeru skoro nema kudy pusobit: pri dverich
+# 900 mm a boundary_layer 0,15 m zbyva efektivnich 0,60 m, tedy jednorady
+# pruchod bez ohledu na ramena 42 nebo 50 cm, a pohlavni rozdil rychlosti
+# 5-10 % je proti vekovemu 1,9x maly a jeste ho tlumi hustota (mereny tok
+# v ulicce 0,35 m/s proti volne rychlosti 0,96 m/s, faktor 2,7).
+#
+# ------------------------------------------------------------
+# PROFILY JAKO CELKY, NE NEZAVISLE DISTRIBUCE
+# ------------------------------------------------------------
+# Rychlost a sirka ramen jsou korelovane pres vek a telesnou stavbu
+# (Pearson -0,75 na vekovych profilech: dite ma uzka ramena A nejvyssi
+# rychlost, senior stredni ramena a nejnizsi). Nezavisle vzorkovani by
+# generovalo agenty, kteri nemohou existovat - ramena 25 cm ditete s
+# rychlosti 0,70 m/s seniora - a rozpojilo by interakci, ktera rozhoduje
+# prave v hrdle: ramena urcuji kolik osob projde zaroven, rychlost jak
+# rychle.
+#
+# Vzorkovani je proto DVOUUROVNOVE:
+#   1) prislusnost k profilu z podilu slozeni populace (RatioChildren,
+#      RatioElderly a spol.)
+#   2) v ramci profilu rychlost a ramena z rozdeleni toho profilu
+#
+# Tim zustava zachovan kauzalni retez k features surogatu: slozeni je
+# vstup, WSmean / WSmin / WSstd jsou realizovane dusledky.
+#
+# ------------------------------------------------------------
+# POZOR NA DVOJI POCITANI KONGESCE
+# ------------------------------------------------------------
+# Rychlost dospelych 0,95 m/s je merena V ULICCE BEHEM ZKOUSEK, takze uz
+# v sobe nese vliv okolnich prekazek, front a lokalni hustoty. Proto ma
+# speed_density: constant, tedy SFPE krivku VYPNUTOU. Kdyby se u ni SFPE
+# zapnula, kongesce by se pocitala dvakrat a RSET by vysel nadhodnoceny.
+#
+# Rychlosti deti a senioru jsou naopak VOLNE rychlosti z literatury, u
+# tech SFPE krivka platit ma.
+# Toto neni detail k odladeni - je to zdroj systematicke chyby.
+#
+# ------------------------------------------------------------
+# ZDROJE A CO JE MERENE
+# ------------------------------------------------------------
+#   Najmanova H., Kuklik L., Peskova V., Bukacek M., Hrabak P.,
+#   Vasata D. (2022): Evacuation trials from a double-deck electric train
+#   unit. Safety Science 146, 105523. Tab. 11 a 13.
+#   Hamilton G. N. et al. (2017) - rychlost deti 4-12 let
+#   Kholshevnikov V. et al. (2012) - rychlost senioru bez pomucek
+#
+# provenance u kazde hodnoty:
+#   measured    - primo z uvedeneho zdroje
+#   constructed - dopocitano z konzistence variacniho koeficientu, viz
+#                 komentar u hodnoty; NENI to mereni
+# ============================================================
+
+version: 1
+
+# Vekove hranice skupin. Deti do 10 let dle Tab. 2 publikace; adolescenti
+# 11-17 jsou tam vedeni "bez omezeni, mene zkuseni" a radi se k dospelym.
+age_bands:
+  children: [3, 10]
+  adults: [11, 60]
+  seniors: [61, 99]
+
+profiles:
+
+  # ----------------------------------------------------------
+  children:
+    pathfinder_name: "Children"
+    speed:
+      distribution: truncated_normal
+      mean: 1.32
+      std: 0.40
+      # +-2 sigma; publikace zkraceni pro tento profil neudava
+      min: 0.52
+      max: 2.12
+      unit: "m/s"
+      provenance: measured
+      source: >
+        Hamilton et al. (2017) pres Najmanova Tab. 13 - stredni volna
+        rychlost chuze deti 4-12 let 1,32 m/s, sigma 0,40 m/s.
+      note: >
+        Zkraceni na +-2 sigma je KONSTRUKCE. Dolni hranice 0,52 m/s je nad
+        fyzikalni hranici chuze 0,30 m/s (hard filtr), takze nekoliduje.
+    shoulder_width:
+      distribution: truncated_normal
+      mean: 28.5
+      std: 3.5
+      min: 25.0
+      max: 32.0
+      unit: "cm"
+      provenance: constructed
+      source: >
+        Najmanova Tab. 13 uvadi pro deti dve diskretni hodnoty 25 a 32 cm
+        (mensi a vetsi dite), bez rozdeleni.
+      note: >
+        Stred 28,5 cm a sigma 3,5 cm jsou dopocitane z tech dvou hodnot
+        jako stred a polorozsah. Kontrola: CV 0,123 proti CV dospelych
+        0,109 - konzistentni. Hranice jsou puvodni dve hodnoty.
+        TODO: nahradit antropometrickym zdrojem pro deti 3-10 let.
+    speed_density: sfpe        # volna rychlost -> SFPE krivka plati
+    jump_delay_before: 2.5
+    jump_delay_after: 0.5
+
+  # ----------------------------------------------------------
+  adults:
+    pathfinder_name: "Without limitations"
+    speed:
+      distribution: truncated_normal
+      mean: 0.95
+      std: 0.25
+      min: 0.64
+      max: 1.56
+      unit: "m/s"
+      provenance: measured
+      source: >
+        Najmanova Tab. 13 - merena rychlost v ulicce u skupiny HOM, tedy
+        chuze v jednom rade. Zkraceni je asymetricke tak, jak je v
+        publikaci (mu - 1,24 sigma, mu + 2,44 sigma).
+      note: >
+        Tato rychlost UZ NESE vliv hustoty a front, proto speed_density
+        constant. Viz varovani o dvojim pocitani kongesce v hlavicce.
+    shoulder_width:
+      distribution: truncated_normal
+      mean: 45.7
+      std: 5.0
+      min: 38.0
+      max: 58.0
+      unit: "cm"
+      provenance: measured
+      source: >
+        Najmanova Tab. 13 - dotaznik na miste u ucastniku zkousek.
+        Zkraceni asymetricke dle publikace (mu - 1,54 sigma,
+        mu + 2,46 sigma).
+    speed_density: constant    # rychlost uz hustotu obsahuje
+    jump_delay_before: 0.0
+    jump_delay_after: 0.0
+    note: >
+      U dospelych bez omezeni nebylo pri seskoku 750 mm pozorovano zadne
+      zpozdeni - vetsina udelala jeden velky krok a seskocila (strategie
+      Jumper, Oswald et al. 2010).
+
+  # ----------------------------------------------------------
+  seniors:
+    pathfinder_name: "Seniors"
+    speed:
+      distribution: truncated_normal
+      mean: 0.70
+      std: 0.20
+      # +-2 sigma, ale dolni hranice zvednuta na hard filtr 0,30 m/s
+      min: 0.30
+      max: 1.10
+      unit: "m/s"
+      provenance: constructed
+      source: >
+        Stredni hodnota 0,70 m/s je MERENA: Kholshevnikov et al. (2012)
+        pres Najmanova Tab. 13 - volna rychlost senioru bez pomucek.
+      note: >
+        Sigma 0,20 m/s je KONSTRUKCE. Publikace ji neuvadi; dopocitana z
+        variacniho koeficientu 0,283, coz je prumer CV rychlosti dospelych
+        (0,263) a deti (0,303). Dolni hranice je zvednuta z -2 sigma
+        (0,30 m/s) presne na fyzikalni hranici chuze 0,30 m/s
+        (data_validation.WS_MIN_PHYSICAL), takze vzorkovani nemuze
+        vyrobit radek, ktery by hard filtr pak zahodil.
+        TODO: doplnit sigma z Kholshevnikov et al. (2012).
+    shoulder_width:
+      distribution: truncated_normal
+      mean: 40.0
+      std: 4.4
+      min: 31.2
+      max: 48.8
+      unit: "cm"
+      provenance: constructed
+      source: "Stredni hodnota 40 cm je MERENA: Najmanova Tab. 13."
+      note: >
+        Sigma 4,4 cm je KONSTRUKCE - dopocitana z variacniho koeficientu
+        ramen dospelych 0,109. Zkraceni +-2 sigma.
+        TODO: nahradit antropometrickym zdrojem pro populaci 60+.
+    speed_density: sfpe        # volna rychlost -> SFPE krivka plati
+    jump_delay_before: 2.0
+    jump_delay_after: 1.0
+
+# ------------------------------------------------------------
+# CO ZUSTAVA MIMO TYTO TRI PROFILY
+# ------------------------------------------------------------
+# Najmanova ma odmerene i dva pomocne typy, ktere nejsou vekova skupina,
+# ale situace. Nechavam je zde zaznamenane, aby se na ne nezapomnelo:
+#
+#   dospely nesouci dite: ramena 62 cm, rychlost 0,94 m/s, speed_density
+#     constant, zpozdeni 1,5 / 0,5 s
+#   osoba s omezenou pohyblivosti (berle, jedna noha nepouzivana):
+#     ramena 71 cm, rychlost 0,94 m/s, speed_density sfpe, zpozdeni
+#     1,5 / 0,75 s
+#
+# Publikace u nich navic upravila stlacitelnost (squeeze factor 0,7 ->
+# 0,6) a minimalni prumer (0,33 -> 0,5 m), protoze sirka je u nich dana
+# jen v jednom smeru a telo neni stlacitelne jako u samotne osoby.
+#
+# Odpovidajici features RatioPRM a RatioLuggage v features_train.yaml
+# uz existuji; az se tyto typy zavedou, dostanou fyzikalni kanal.
+# ------------------------------------------------------------
