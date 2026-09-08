@@ -316,6 +316,51 @@ profiles:
 # ------------------------------------------------------------
 
 # ------------------------------------------------------------
+# KLICE V PATHFINDER TXT - OVERENO MERENIM, NE ODHADEM
+# ------------------------------------------------------------
+# Solver je pri opakovani tehoz souboru PRESNE deterministicky (3 behy,
+# rozptyl 0,00 s), takze kazdy zmereny rozdil je skutecny ucinek.
+#
+#   sirka ramen        [occshapes] diameterdist=<index do [distributions]>
+#   "Reduce diameter"  [occshapes] geomdiameter=<metry>, default 0.33
+#   squeeze factor     [profiles]  OccProfile.MIN_SQUEEZE_FACTOR_CONST,
+#                                  default 0.7
+#   boundary layer     [param] boundary_layer 0.15 (globalni); klic
+#                      OccProfile.BOUNDARY_LAYER existuje v Pathfinder
+#                      knihovnach profilu, per-profil nebyl overen
+#
+# POZOR: OccProfile.GEOM_DIAMETER na radku [profiles] ASCII reader
+# IGNORUJE - dve varianty vysly bitove shodne s kontrolou. "Reduce
+# diameter" existuje pro solver jen jako geomdiameter na occshape, takze
+# per-profil hodnota vyzaduje VLASTNI OCCSHAPE pro kazdy profil. GUI to
+# dela samo (model uz ma shape 0 pro Default a shape 1 pro OOSPO); plati
+# to jen pro programove generovani txt.
+#
+# Citlivost geomdiameter, cela populace, 3 vagony / 167 osob:
+#   0.33 -> RSET 424,7 s, proslo 165    0.50 -> 558,0 s, proslo 164
+#   0.40 -> RSET 426,5 s, proslo 165    0.60 -> ZABLOKOVANO, prosly 3
+# Duvod je aritmeticky: dvere 900 mm minus boundary_layer 2 x 150 mm dava
+# 600 mm efektivni sirky, takze pri 0,60 m agent aperturu presne vyplni.
+# NIKDY nenastavovat globalne. Pri podilu 6 % (jak ma publikace) je vliv
+# na RSET zanedbatelny, merit se zacne az od podilu radu 20 %.
+#
+# Citlivost squeeze factoru, cela populace:
+#   0.10 -> 420,9    0.60 -> 417,4    0.85 -> 432,9
+#   0.40 -> 400,3    0.70 -> 424,7    1.00 -> 437,4
+# Od 0,4 nahoru monotonne roste (mene stlacitelny = pomalejsi), POD 0,4 se
+# to otaci. Ujita draha zustava 195,0-195,3 m, takze to neni zmena
+# trasovani - prilis stlacitelni agenti se u apertury napechuji a vyrobi
+# vic konfliktu, nez usetri na sirce.
+#
+# Smer zmeny 0,7 -> 0,6 v publikaci znamena VIC stlacitelny, ne mene:
+# "width is greater only in the lateral direction / body mass is flexible"
+# rika, ze nadmerna sirka je mekka. Veta o tom, ze "it is complicated for
+# such passengers to move in narrow environments", patri ke ZVYSENI
+# minimalniho prumeru na 0,5 m. Obe zmeny pusobi proti sobe zamerne.
+# Merene: 0,6 dava 417,4 s proti 424,7 s, tedy o 1,7 % rychleji.
+# ------------------------------------------------------------
+
+# ------------------------------------------------------------
 # STAV POKRYTI TAB. 13
 # ------------------------------------------------------------
 # Vsech pet typu z Tab. 13 publikace je nyni definovano vyse. Zbyva jen
