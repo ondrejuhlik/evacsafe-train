@@ -198,33 +198,52 @@ egress_target:
       OD VLAKU - blizsi hrana je dana nastupnimi dvermi vozu a nehybe se.
       U 167 osob je 1,2 m pas dominantni hrdlo: chuze na 1 km trvala
       5458 s, tedy prumerna rychlost 0,26 m/s.
+  - name: ExitSpacing
+    unit: "m"
+    kind: scenario_param
+    range: [300.0, 500.0]
+    source: >
+      Zeleznicni praxe u bazovych tunelu: Eurotunel ~375 m, Gotthard Base
+      ~325 m, Lotschberg ~333 m, Brenner ~333 m. Strop 500 m dle TSI SRT
+      (EU 1303/2014). TODO overit hodnoty z dokumentace tunelu - jsou z
+      praxe, ne z citace.
+    note: >
+      Rozestup pricnych propojek. Vlastnost infrastruktury; poloha
+      soupravy mezi nimi je TrainOffsetRatio.
+      Rozestupy pod ~150 m se u zeleznice nevyskytuji - kde je najdes,
+      jsou to silnicni tunely s paralelni zachrannou galerii nebo
+      podzemni stanice, tedy jina typologie.
+  - name: TrainOffsetRatio
+    unit: "-"
+    kind: scenario_param
+    range: [0.0, 1.0]
+    source: "kde souprava zastavila; bez normy"
+    note: >
+      Podil, kterym se volna dvojice mezi propojkami deli mezi predni a
+      zadni konec soupravy. 0,5 = vlak na stred. Vzorkovaci knoflik; do
+      modelu patri az odvozene DistExitAhead / DistExitBehind.
   - name: DistExitAhead
     unit: "m"
-    kind: scenario_param
-    range: [0.0, 500.0]
-    source: "TSI SRT (EU 1303/2014) - max. vzdalenost do bezpecneho prostoru"
+    kind: derived
+    formula: "TrainOffsetRatio * (ExitSpacing - WidthStationExit - LenTrain)"
     note: >
-      Vzdalenost od nosu celniho vozu k prvnimu nouzovemu vychodu PRED
-      soupravou. Nezavisla na DistExitBehind, takze scenar muze byt
-      asymetricky - to je zdroj rozdilu mezi predni a zadni casti vlaku.
-
-      MODELUJI SE JEN DVA EXITY (prvni kazdym smerem). MERENA VYHRADA:
-      predpoklad, ze na dalsich nezalezi, plati pri sirokych rozestupech,
-      ale ne pri uzkych. Sweep pravidelne mrize na 16vozove souprave
-      (1155 osob, lavka 1,20 m) dal pocet apertur, ktere skutecne nesly
-      osoby:
-        rozestup 400 m ->  2      rozestup  50 m ->  6
-        rozestup 200 m ->  2      rozestup  35 m ->  9
-        rozestup 100 m ->  3      rozestup  10 m -> 21
-      V pasmu 35-100 m tedy dva exity fyziku meni a RSET bude vychazet
-      pesimisticky. Bud to prijmout jako konzervativni predpoklad, nebo
-      pasmo pod ~100 m z rozsahu vynechat.
+      Vzdalenost od nosu k propojce pred soupravou. MUZE BYT ZAPORNA -
+      pak propojka lezi tolik metru od nosu dovnitr rozsahu soupravy. U
+      dlouhe soupravy je to normalni stav: 392 m vlak pri rozestupu
+      350 m ma obe propojky podel sebe.
   - name: DistExitBehind
     unit: "m"
-    kind: scenario_param
-    range: [0.0, 500.0]
-    source: "TSI SRT (EU 1303/2014) - max. vzdalenost do bezpecneho prostoru"
-    note: "Vzdalenost od zadi k prvnimu nouzovemu vychodu ZA soupravou."
+    kind: derived
+    formula: "(1 - TrainOffsetRatio) * (ExitSpacing - WidthStationExit - LenTrain)"
+    note: "Totez od zadi dozadu; take muze byt zaporna."
+  - name: CountExitsAlongside
+    unit: "-"
+    kind: derived
+    range: [0, 2]
+    note: >
+      Kolik z obou propojek lezi podel soupravy. Pri kratke souprave a
+      sirokem rozestupu 0, pri maximalni souprave 392 m a rozestupu
+      pod ~395 m obe.
   - name: ExitAheadAvailable
     unit: "-"
     kind: scenario_param

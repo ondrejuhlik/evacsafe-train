@@ -657,8 +657,20 @@ class WalkwayParams:
     way out, and apertures beyond the first were carrying no traffic at
     realistic spacings.
 
-    Each is placed by its own distance, so the two need not be symmetric, and
-    each can be marked unavailable. An unavailable exit is still BUILT and
+    They are placed by the tunnel's exit SPACING and by where the train
+    stopped between them, not by two independent distances. The spacing is an
+    infrastructure property (300-500 m in railway practice); the position is
+    the random part. Parametrising it this way enforces the physical
+    constraint that the two distances and the train length must add up to the
+    spacing -- two independent distances could produce 480 m ahead AND 480 m
+    behind, an implied spacing of 1352 m that corresponds to no real tunnel.
+
+    An exit may therefore lie ALONGSIDE the train, which is not an edge case
+    but the normal situation for a long consist: a 392 m train in a tunnel
+    with 350 m spacing always straddles a cross-passage. A distance is then
+    negative, meaning that far inside the train's span.
+
+    Each exit can be marked unavailable. An unavailable exit is still BUILT and
     then shut by a close_door event at t = 0, the same way the modules handle
     the track-side doors. That keeps the geometry constant across a scenario
     pair and leaves the availability visible in the results the way
@@ -676,8 +688,8 @@ class WalkwayParams:
     length_ahead: float = 1000.0
     length_behind: float = 1000.0
     width: float = 1.20
-    dist_exit_ahead: float = 250.0
-    dist_exit_behind: float = 250.0
+    exit_spacing: float = 400.0
+    train_offset_ratio: float = 0.5
     exit_ahead_available: bool = True
     exit_behind_available: bool = True
     exit_width: float = 3.0
@@ -702,17 +714,21 @@ class WalkwayParams:
             raise AssemblyError(
                 f"exit width must be > 0, got {self.exit_width}"
             )
-        for field in ("dist_exit_ahead", "dist_exit_behind"):
-            if getattr(self, field) < 0:
-                raise AssemblyError(
-                    f"{field} must be >= 0, got {getattr(self, field)}"
-                )
-            if getattr(self, field) > TSI_MAX_EXIT_DISTANCE:
-                raise AssemblyError(
-                    f"{field} {getattr(self, field):.1f} m exceeds the "
-                    f"{TSI_MAX_EXIT_DISTANCE:.0f} m limit (TSI SRT, "
-                    "EU 1303/2014)."
-                )
+        if self.exit_spacing <= self.exit_width:
+            raise AssemblyError(
+                f"exit_spacing ({self.exit_spacing}) must exceed exit_width "
+                f"({self.exit_width})."
+            )
+        if self.exit_spacing > TSI_MAX_EXIT_DISTANCE:
+            raise AssemblyError(
+                f"exit_spacing {self.exit_spacing:.1f} m exceeds the "
+                f"{TSI_MAX_EXIT_DISTANCE:.0f} m limit (TSI SRT, EU 1303/2014)."
+            )
+        if not 0.0 <= self.train_offset_ratio <= 1.0:
+            raise AssemblyError(
+                f"train_offset_ratio must be in [0, 1], got "
+                f"{self.train_offset_ratio}"
+            )
         if not (self.exit_ahead_available or self.exit_behind_available):
             raise AssemblyError(
                 "Both exits are unavailable, so nobody can leave the tunnel. "
@@ -743,8 +759,8 @@ class WalkwayParams:
     FEATURE_OF = {
         "width": "WidthWalkway",
         "exit_width": "WidthStationExit",
-        "dist_exit_ahead": "DistExitAhead",
-        "dist_exit_behind": "DistExitBehind",
+        "exit_spacing": "ExitSpacing",
+        "train_offset_ratio": "TrainOffsetRatio",
     }
 
     def check_feature_ranges(self) -> None:
@@ -817,56 +833,75 @@ def exit_positions(params: WalkwayParams, train_lo: float, train_hi: float,
                    walkway_lo: float, walkway_hi: float
                    ) -> tuple[list[tuple[float, float, str, bool]],
                               dict[str, float]]:
-    """The two modelled exits, plus the distances they realise.
+    """Place the two exits from the tunnel spacing and the train's position.
 
-    One aperture ends ``dist_exit_ahead`` metres ahead of the nose and one
-    starts ``dist_exit_behind`` metres behind the rear. Nothing further away
-    is modelled: occupants take the nearest way out, so the apertures beyond
-    the first were carrying no traffic at realistic spacings.
+    Geometry, with ``w`` the aperture width, ``L`` the train length and
+    ``S`` the spacing (start of one aperture to start of the next):
 
-    An exit marked unavailable is still returned -- it gets built and then
-    shut at t = 0 -- so the geometry does not change between an available and
-    an unavailable variant of the same scenario. Only what occupants may use
-    changes.
+        gap = S - w - L          free length to share between the two ends
+        dist_ahead  = ratio * gap
+        dist_behind = (1 - ratio) * gap
 
-    Returns ``(exits, distances)`` where each exit is
+    So the two distances plus the train plus one aperture always add up to
+    the spacing -- the constraint that two independent distances could break.
+
+    ``gap`` goes NEGATIVE when the train is longer than the spacing, and that
+    is the normal case for a long consist: a 392 m train with 350 m spacing
+    gives gap = -45 m, so both apertures lie inside the train's span and both
+    distances are negative. A negative distance means "that far in from that
+    end of the train", and occupants near it walk out sideways rather than
+    along the walkway.
+
+    Returns ``(exits, distances)`` with each exit as
     ``(x_start, x_end, name, available)``.
     """
-    width = params.exit_width
-    exits: list[tuple[float, float, str, bool]] = []
+    w = params.exit_width
+    train_len = train_hi - train_lo
+    gap = params.exit_spacing - w - train_len
+    dist_ahead = params.train_offset_ratio * gap
+    dist_behind = gap - dist_ahead
 
-    ahead_end = train_lo - params.dist_exit_ahead
-    ahead_start = ahead_end - width
-    if ahead_start < walkway_lo:
+    ahead_start = train_lo - dist_ahead - w
+    behind_start = train_hi + dist_behind
+    if abs((behind_start - ahead_start) - params.exit_spacing) > 1e-6:
         raise AssemblyError(
-            f"Exit ahead would start at x={ahead_start:.1f}, outside the "
-            f"walkway which begins at x={walkway_lo:.1f}. Increase "
-            f"length_ahead (now {params.length_ahead:.1f} m) or reduce "
-            f"dist_exit_ahead (now {params.dist_exit_ahead:.1f} m)."
+            f"Placement is inconsistent: apertures {behind_start - ahead_start:.3f}"
+            f" m apart but spacing asks for {params.exit_spacing:.3f} m."
         )
-    exits.append((ahead_start, ahead_end, "EXIT_AHEAD",
-                  params.exit_ahead_available))
 
-    behind_start = train_hi + params.dist_exit_behind
-    if behind_start + width > walkway_hi:
-        raise AssemblyError(
-            f"Exit behind would end at x={behind_start + width:.1f}, outside "
-            f"the walkway which ends at x={walkway_hi:.1f}. Increase "
-            f"length_behind (now {params.length_behind:.1f} m) or reduce "
-            f"dist_exit_behind (now {params.dist_exit_behind:.1f} m)."
-        )
-    exits.append((behind_start, behind_start + width, "EXIT_BEHIND",
-                  params.exit_behind_available))
+    exits = [
+        (ahead_start, ahead_start + w, "EXIT_AHEAD",
+         params.exit_ahead_available),
+        (behind_start, behind_start + w, "EXIT_BEHIND",
+         params.exit_behind_available),
+    ]
+    for start, end, name, _ in exits:
+        if start < walkway_lo or end > walkway_hi:
+            raise AssemblyError(
+                f"{name} at x=[{start:.1f}, {end:.1f}] falls outside the "
+                f"walkway [{walkway_lo:.1f}, {walkway_hi:.1f}]. Increase "
+                "length_ahead / length_behind."
+            )
 
-    usable = [(d, avail) for d, avail in (
-        (params.dist_exit_ahead, params.exit_ahead_available),
-        (params.dist_exit_behind, params.exit_behind_available),
-    ) if avail]
+    def alongside(start: float, end: float) -> bool:
+        return end > train_lo and start < train_hi
+
+    usable = [(d, name, start, end)
+              for d, (start, end, name, avail) in zip((dist_ahead, dist_behind),
+                                                      exits) if avail]
+    # An exit alongside the train is reachable from the nearest boarding door,
+    # so the walk along the walkway is ~0 regardless of the signed distance.
+    nearest = min(0.0 if alongside(start, end) else max(d, 0.0)
+                  for d, name, start, end in usable)
     distances = {
-        "ahead": params.dist_exit_ahead,
-        "behind": params.dist_exit_behind,
-        "nearest_usable": min(d for d, _ in usable),
+        "spacing": params.exit_spacing,
+        "ahead": dist_ahead,
+        "behind": dist_behind,
+        "gap": gap,
+        "nearest_usable": nearest,
         "count_available": float(len(usable)),
+        "count_alongside": float(sum(1 for start, end, _, _ in exits
+                                     if alongside(start, end))),
     }
     return exits, distances
 
@@ -982,7 +1017,7 @@ def _attach_walkway(out: PathfinderModel, walkway: WagonModule, spec: dict,
                         f"{name} at x=[{ex1:.2f}, {ex2:.2f}] overlaps the "
                         f"boarding door at x=[{b1:.2f}, {b2:.2f}]. Move the "
                         "exits to the far edge (exit_side: far) or change "
-                        "dist_exit_ahead / dist_exit_behind."
+                        "exit_spacing / train_offset_ratio."
                     )
 
     # ---- breakpoints ------------------------------------------------------
@@ -1057,37 +1092,34 @@ def _attach_walkway(out: PathfinderModel, walkway: WagonModule, spec: dict,
         params.length_behind, params.width, near_y, far_y, len(boarding),
     )
     logger.info(
-        "  exits: %d x %.2f m on the %s edge (TSI limit %.0f m)",
+        "  exits: %d x %.2f m on the %s edge, spacing %.1f m "
+        "(TSI limit %.0f m), train offset %.2f",
         len(exit_specs), params.exit_width, params.exit_side,
-        TSI_MAX_EXIT_DISTANCE,
+        params.exit_spacing, TSI_MAX_EXIT_DISTANCE, params.train_offset_ratio,
     )
     for e1, e2, name, available in exit_specs:
-        logger.info("    %-11s x=[%.1f, %.1f]  %s", name, e1, e2,
+        inside = e2 > train_lo and e1 < train_hi
+        logger.info("    %-11s x=[%.1f, %.1f]  %-28s %s", name, e1, e2,
+                    "ALONGSIDE the train" if inside else "clear of the train",
                     "available" if available else "UNAVAILABLE (shut at t=0)")
     logger.info(
-        "  distances: ahead %.1f m, behind %.1f m; nearest usable %.1f m "
-        "(%d of 2 available)",
-        exit_dist["ahead"], exit_dist["behind"], exit_dist["nearest_usable"],
-        int(exit_dist["count_available"]),
+        "  train %.1f m, gap %.1f m -> ahead %.1f m, behind %.1f m; "
+        "nearest usable %.1f m (%d of 2 available, %d alongside)",
+        train_hi - train_lo, exit_dist["gap"], exit_dist["ahead"],
+        exit_dist["behind"], exit_dist["nearest_usable"],
+        int(exit_dist["count_available"]), int(exit_dist["count_alongside"]),
     )
     logger.info("  %d verts per edge, %d triangles",
                 len(chain_x), 2 * (len(chain_x) - 1))
 
-    # The distances are what is set, so check them rather than trusting the
-    # arithmetic.
-    got_ahead = train_lo - max(e2 for e1, e2, _, _ in exit_specs
-                               if e2 <= train_lo)
-    if abs(got_ahead - params.dist_exit_ahead) > 1e-6:
+    # The spacing is what is set, so check the spacing; the two distances
+    # follow from it and are reported, not asked for.
+    starts = sorted(e1 for e1, _, _, _ in exit_specs)
+    got_spacing = starts[1] - starts[0]
+    if abs(got_spacing - params.exit_spacing) > 1e-6:
         raise AssemblyError(
-            f"Exit ahead ended {got_ahead:.3f} m from the nose but "
-            f"{params.dist_exit_ahead:.3f} m was asked for."
-        )
-    got_behind = min(e1 for e1, _, _, _ in exit_specs
-                     if e1 >= train_hi) - train_hi
-    if abs(got_behind - params.dist_exit_behind) > 1e-6:
-        raise AssemblyError(
-            f"Exit behind started {got_behind:.3f} m from the rear but "
-            f"{params.dist_exit_behind:.3f} m was asked for."
+            f"Apertures are {got_spacing:.3f} m apart but exit_spacing asks "
+            f"for {params.exit_spacing:.3f} m."
         )
     # Realised distances are dataset features, so hand them back on the model
     # rather than re-deriving them downstream.
@@ -1720,12 +1752,14 @@ def build_parser() -> argparse.ArgumentParser:
              "the other way.",
     )
     parser.add_argument(
-        "--dist-exit-ahead", type=float, default=None,
-        help="Distance from the nose to the exit ahead [m].",
+        "--exit-spacing", type=float, default=None,
+        help="Distance between the two exits [m] - the tunnel's cross-passage "
+             "spacing. Railway practice is 300-500 m.",
     )
     parser.add_argument(
-        "--dist-exit-behind", type=float, default=None,
-        help="Distance from the rear to the exit behind [m].",
+        "--train-offset-ratio", type=float, default=None,
+        help="Where the train stopped between the two exits, in [0, 1]. "
+             "0.5 centres it; the two distances follow.",
     )
     parser.add_argument(
         "--no-exit-ahead", action="store_true",
@@ -1794,8 +1828,8 @@ def main(argv: list[str] | None = None) -> int:
             ("width", args.walkway_width),
             ("length_ahead", args.walkway_length_ahead),
             ("length_behind", args.walkway_length_behind),
-            ("dist_exit_ahead", args.dist_exit_ahead),
-            ("dist_exit_behind", args.dist_exit_behind),
+            ("exit_spacing", args.exit_spacing),
+            ("train_offset_ratio", args.train_offset_ratio),
             ("exit_width", args.exit_width),
             ("exit_ahead_available",
              False if args.no_exit_ahead else None),

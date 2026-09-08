@@ -130,35 +130,39 @@ walkway:
       # vzdalenejsi hrany. Modul ma 1,200 m.
       width: 1.20
 
-      # MODELUJI SE PRESNE DVA EXITY: prvni pred nosem a prvni za zadi.
-      # Nic dalsiho, protoze osoby jdou nejblizsi cestou a apertury za
-      # prvni pri realistickych rozestupech zadny provoz nenesly.
+      # MODELUJI SE PRESNE DVA EXITY: souprava stoji mezi dvema
+      # pricnymi propojkami. Nic dalsiho, protoze osoby jdou nejblizsi
+      # cestou a apertury za prvni pri realistickych rozestupech zadny
+      # provoz nenesly.
       #
-      # Vzdalenosti jsou nezavisle, takze nemusi byt symetricke. Strop
-      # 500 m dle TSI SRT (EU 1303/2014) plati na obe.
-      dist_exit_ahead: 250.0
-      dist_exit_behind: 250.0
+      # ROZESTUP PROPOJEK. Vlastnost infrastruktury. Zeleznicni praxe u
+      # bazovych tunelu je 300-500 m:
+      #   Eurotunel ~375 m, Gotthard Base ~325 m, Lotschberg ~333 m,
+      #   Brenner ~333 m.
+      # TODO overit tyto hodnoty z dokumentace tunelu; jsou z praxe, ne
+      # z citace. Strop 500 m dle TSI SRT (EU 1303/2014).
+      exit_spacing: 400.0
 
-      # Dostupnost. Nedostupny exit se PRESTO POSTAVI a zavre se udalosti
-      # close_door v t=0 - stejny mechanismus, jakym moduly resi dvere na
-      # kolejiste. Geometrie je tim mezi dostupnou a nedostupnou variantou
-      # tehoz scenare IDENTICKA a lisi se jen to, co osoby smi pouzit;
-      # v souhrnu se to pozna podle Total_Use == 0 (CONTEXT.md 5.3).
+      # POLOHA SOUPRAVY mezi temi dvema propojkami, podil v [0, 1].
+      # 0,5 = vlak na stred. Vzdalenosti dopredu a dozadu z toho
+      # PLYNOU, nezadavaji se:
       #
-      # Oba naraz nedostupne byt nesmi - nikdo by tunel neopustil, skript
-      # to odmitne.
-      exit_ahead_available: true
-      exit_behind_available: true
-
-      # MERENA VYHRADA k omezeni na dva exity: predpoklad "zalezi jen na
-      # prvnim exitu kazdym smerem" plati pri sirokych rozestupech, ale
-      # NE pri uzkych. Sweep mrize na 16vozove souprave (1155 osob, lavka
-      # 1,20 m) dal pocet apertur, ktere skutecne nesly osoby:
-      #   rozestup 400 m ->  2      rozestup  50 m ->  6
-      #   rozestup 200 m ->  2      rozestup  35 m ->  9
-      #   rozestup 100 m ->  3      rozestup  10 m -> 21
-      # V pasmu 35-100 m tedy dva exity fyziku meni. Viz note u
-      # DistExitAhead ve features_train.yaml.
+      #   gap  = exit_spacing - exit_width - delka soupravy
+      #   vpred = ratio * gap
+      #   vzad  = (1 - ratio) * gap
+      #
+      # Proc takto a ne dve nezavisle vzdalenosti: soucet obou
+      # vzdalenosti, delky vlaku a apertury MUSI dat rozestup. Dve
+      # nezavisle vzdalenosti umi vygenerovat 480 m dopredu i 480 m
+      # dozadu, tedy implikovany rozestup 1352 m, ktery neodpovida
+      # zadnemu skutecnemu tunelu.
+      #
+      # gap je ZAPORNY, kdyz je souprava delsi nez rozestup - a to je u
+      # dlouhe soupravy NORMALNI STAV, ne vyjimka: 392 m vlak pri
+      # rozestupu 350 m dava gap -45 m, takze obe apertury lezi PODEL
+      # soupravy. Zaporna vzdalenost znamena "tolik metru od prislusneho
+      # konce vlaku dovnitr" a osoby u ni vychazi bokem, ne podel lavky.
+      train_offset_ratio: 0.5
 
       # Sirka apertury jednoho exitu. Modul ma 3,0 m.
       exit_width: 3.0

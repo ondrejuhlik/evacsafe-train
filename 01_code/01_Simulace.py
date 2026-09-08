@@ -12,9 +12,9 @@ Sampled here
 ------------
 WidthWalkway         walkway width, growing away from the train
 WidthStationExit     width of each emergency exit aperture
-DistExitAhead        distance from the nose to the exit ahead
-DistExitBehind       distance from the rear to the exit behind
-ExitAheadAvailable   whether that exit is usable (0/1)
+ExitSpacing          cross-passage spacing of the tunnel (300-500 m)
+TrainOffsetRatio     where the train stopped between the two of them
+ExitAheadAvailable   whether the exit ahead is usable (0/1)
 ExitBehindAvailable  ditto behind
 CountWagons          consist length, and which wagon types make it up
 
@@ -23,8 +23,12 @@ both shut would trap everyone. Availability is drawn so that the
 single-exit case, the expected worst case, gets a deliberate share of the
 scenarios rather than turning up by accident.
 
-DistToStation is derived, not sampled: it is the nearest USABLE exit, so it
-depends on availability as well as distance.
+DistExitAhead, DistExitBehind and DistToStation are derived, not sampled.
+The first two follow from the spacing, the train length and the offset, which
+is what keeps them physically consistent: two independently drawn distances
+could imply a spacing no tunnel has. They go NEGATIVE when the train is
+longer than the spacing, meaning the cross-passage lies alongside the train --
+the normal case for a maximum-length consist.
 
 The first two vary the pair that decides which bottleneck binds: a wide exit
 on a narrow walkway is never the constraint, and vice versa. That interaction
@@ -72,8 +76,8 @@ SCRIPT = "01_Simulace.py"
 WALKWAY_VARS = {
     "WidthWalkway": "width",
     "WidthStationExit": "exit_width",
-    "DistExitAhead": "dist_exit_ahead",
-    "DistExitBehind": "dist_exit_behind",
+    "ExitSpacing": "exit_spacing",
+    "TrainOffsetRatio": "train_offset_ratio",
 }
 
 #: Share of scenarios in which one exit is shut. CONTEXT.md 5.2 asks for
@@ -262,17 +266,23 @@ def main(argv=None) -> int:
             d = model.exit_distances
             rows.append({
                 **row,
+                "DistExitAhead": round(d.get("ahead", float("nan")), 3),
+                "DistExitBehind": round(d.get("behind", float("nan")), 3),
                 "DistToStation": round(d.get("nearest_usable", float("nan")), 3),
                 "CountExitsAvailable": int(d.get("count_available", 0)),
+                "CountExitsAlongside": int(d.get("count_alongside", 0)),
                 "status": "ok",
                 "model": str(target),
             })
             logger.info(
-                "scenar %d: %s, lavka %.2f m, exit %.2f m, vpred %.0f m / "
-                "vzad %.0f m, %s -> nejblizsi pouzitelny %.0f m -> %s",
+                "scenar %d: %s, lavka %.2f m, exit %.2f m, rozestup %.0f m, "
+                "offset %.2f -> vpred %+.0f m / vzad %+.0f m, %d podel, %s "
+                "-> nejblizsi %.0f m -> %s",
                 scenario, "+".join(consist), drawn["WidthWalkway"],
-                drawn["WidthStationExit"], drawn["DistExitAhead"],
-                drawn["DistExitBehind"],
+                drawn["WidthStationExit"], drawn["ExitSpacing"],
+                drawn["TrainOffsetRatio"], d.get("ahead", float("nan")),
+                d.get("behind", float("nan")),
+                int(d.get("count_alongside", 0)),
                 "oba dostupne" if blocked is None
                 else f"ZAVRENY {blocked}",
                 d.get("nearest_usable", float("nan")), target.name,
