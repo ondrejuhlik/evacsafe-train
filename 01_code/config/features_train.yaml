@@ -282,6 +282,50 @@ egress_target:
     kind: scenario_param
     range: [2.0, 12.0]
     source: "TSI INF / CSN; TODO potvrdit rozsah pro pilot"
+  - name: ExitDelayBeforeJump
+    unit: "s"
+    kind: scenario_param
+    range: [0.0, 2.5]
+    source: >
+      MERENO: Najmanova et al. (2022), Safety Science 146, 105523, Tab. 11 a
+      13 - plnorozmerne zkousky evakuace z dvoupodlazni jednotky 471
+      CityElefant, Praha 2018, 91 ucastniku, 15 zkousek. Vyskovy rozdil
+      750 mm z podlahy na teren bez pomucek.
+      Hodnoty podle skupiny: deti 3-10 let 2,5 s; dospely nesouci dite
+      1,5 s; seniori 60+ 2,0 s; osoby s omezenou pohyblivosti (berle) 1,5 s;
+      DOSPELI BEZ OMEZENI 0 s - zadne zpozdeni nebylo pozorovano.
+    note: >
+      Cas, ktery osoba stravi pripravou pred prekonanim vyskoveho rozdilu.
+      NENI to konstanta pro celou populaci - vazene stredni zpozdeni pro
+      slozeni populace dle Tab. 2 (76 % bez omezeni, 10 % deti, 8 %
+      seniori, 4 % nesene deti, 2 % PRM) je 0,665 s vcetne zpozdeni po
+      seskoku, zatimco nejhorsi skupina ma 3,0 s.
+      POZOR: samotne zpozdeni neni ten mechanismus, ktery omezuje
+      propustnost. Najmanova modelovala i KAPACITU STUPNE = 2 osoby
+      najednou; pri sirokych vychodech (do 1340 mm) nebyly pozorovany vic
+      nez dve osoby seskakujici soucasne.
+  - name: ExitDelayAfterJump
+    unit: "s"
+    kind: scenario_param
+    range: [0.0, 1.0]
+    source: >
+      MERENO: tamtez, Tab. 11 a 13. Deti 0,5 s; dospely nesouci dite 0,5 s;
+      seniori 1,0 s; osoby s omezenim 0,75 s; dospeli bez omezeni 0 s.
+    note: >
+      Cas na vyrovnani po dopadu, nez osoba pokracuje v chuzi. V Pathfinderu
+      se zadava jako druhy z dvojice parametru u stupne.
+  - name: ExitStepCapacity
+    unit: "persons"
+    kind: scenario_param
+    range: [1, 3]
+    source: >
+      MERENO: tamtez, sekce 4.1.1 - kapacita stupne nastavena na 2 osoby,
+      protoze ani pri nejsirsim vychodu 1340 mm nebyly pozorovany vic nez
+      dve osoby seskakujici soucasne.
+    note: >
+      Kolik osob smi prekonavat vyskovy rozdil zaroven. Toto je skutecne
+      omezeni propustnosti u vychodu na snizenou lavku, nikoli samotne
+      zpozdeni.
   - name: StepDrop
     unit: "m"
     kind: derived

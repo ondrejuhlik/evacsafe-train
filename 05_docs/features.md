@@ -282,7 +282,7 @@ rekonstruuje z konstituentních features. Neznamená to, že je nedůležitá �
 |---|---|---|---|
 | `QueueTimeDoor` | s | `CountOcc / (Fs × WidthEgressEff)` | **klíčový**: SFPE hydraulický model, u soupravy typicky vázající člen |
 | `QueueTimeAisle` | s | `CountOccPerWagonMax / (Fs × WidthAisle)` | druhý kandidát na hrdlo |
-| `EgressStepTime` | s | `step_time_model(StepDrop, RatioPRM, EgressMode)` | **`TODO`** kalibrovat na Pathfinder výstupech; zatím lineární v `StepDrop` |
+| `EgressStepTime` | s | `step_time_model(StepDrop, RatioPRM, EgressMode)` | **měřeno**: konstanty z Najmanová et al. (2022), Safety Science 146, 105523 — zpoždění po profilech 0–3,0 s pro seskok 750 mm. Viz [`exit_delay.md`](exit_delay.md) |
 | `TravelTimeCritical` | s | `DistWSmin / WSmin` | dochozí čas nejpomalejší osoby |
 | `PreEvacRSETRatio` | – | `PreEvacmax / AnalyticalRSET` | podíl pre-evakuační fáze |
 | `BottleneckRatio` | – | `WidthEgressEff / WidthAisle` | **interpretační**: < 1 váží dveře, > 1 průchod |
@@ -394,4 +394,5 @@ z toho vyrobí tabulku provenience pro model card i pro článek.
 - [`01_code/01_Simulace.py`](../01_code/01_Simulace.py) — vzorkování scénářů
 - [`01_code/train_assembly.py`](../01_code/train_assembly.py) — skládání soupravy
 - [`CONTEXT.md`](../CONTEXT.md) — zadání a přenesená pravidla
+- [`05_docs/exit_delay.md`](exit_delay.md) — zpoždění při výstupu na lávku, podklad z Najmanová et al. (2022)
 - `00_publikace/` — publikovaná tunelová varianta, Safety Science 203 (2026) 107348
