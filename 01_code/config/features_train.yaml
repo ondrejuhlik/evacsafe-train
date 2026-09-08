@@ -312,6 +312,23 @@ egress_target:
       DOSPELI BEZ OMEZENI 0 s - zadne zpozdeni nebylo pozorovano.
     note: >
       Cas, ktery osoba stravi pripravou pred prekonanim vyskoveho rozdilu.
+      ZAVISLOST NA VYSCE: experiment meril jedinou vysku 750 mm. Prepocet na
+      ostatni standardni vysky je v 05_docs/exit_delay.md sekce 3b a stoji
+      na sklonu 2,6 s/m z Fridolf et al. (2014) - jediny stejno-setupovy par
+      dvou vysek v literature (700 vs 1400 mm, prutok se pulil). Je to
+      EXTRAPOLACE, ne mereni.
+      Vazeny prumer populace po vyskach:
+        490 mm -> 0,00 s  MERENO (vystup na vysoke nastupiste, typ 0)
+        700 mm -> 0,63 s  extrapolace
+        750 mm -> 0,67 s  MERENO (Tab. 11)
+       1000 mm -> 1,32 s  extrapolace, odpovida nasemu modelu
+       1250 mm -> 1,97 s  extrapolace
+      POVRCH pusobi stejne silne jako vyska: Markos & Pollard (2015) merili
+      v temze experimentu 380 mm na nastupiste 0,69 os./s vs 410 mm na teren
+      0,34 os./s. Snizena lavka je rovna definovana plocha, tedy bliz
+      nastupisti - hodnoty merene pri seskoku na teren jsou pro ni
+      pravdepodobne konzervativni. Extrapolace na vysku a konzervativnost
+      povrchu pusobi proti sobe a souhrnna chyba neni z dat rozhodnutelna.
       NENI to konstanta pro celou populaci - vazene stredni zpozdeni pro
       slozeni populace dle Tab. 2 (76 % bez omezeni, 10 % deti, 8 %
       seniori, 4 % nesene deti, 2 % PRM) je 0,665 s vcetne zpozdeni po

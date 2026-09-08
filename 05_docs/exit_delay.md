@@ -133,14 +133,101 @@ populaci. Pro srovnání: náš pilotní běh 3 vozů dával přes jedny dveře
 
 ---
 
+## 3b. Převodní tabulka pro standardní výškové rozdíly
+
+Experiment měřil **jedinou výšku (750 mm)**. Tabulka níže ji rozšiřuje na
+ostatní standardní výšky a je nutné číst, **které řádky jsou měřené a které
+extrapolované**.
+
+### Podklad pro extrapolaci
+
+Jediné srovnání dvou výšek na **témže setupu** v literatuře, kterou publikace
+cituje (Tabulka 1) — Fridolf et al. (2014), laboratoř, východ 1700 mm,
+84 studentů 18–40 let, bez použití žebříků:
+
+| výškový rozdíl | průtok [os./s] | čas na osobu |
+|---|---|---|
+| 700 mm | 0,491–0,536 | 1,95 s |
+| 1400 mm | 0,228–0,301 | 3,78 s |
+
+Zdvojnásobení výšky **zhruba půlí průtok**; přírůstek je 1,83 s na 0,700 m,
+tedy **sklon ≈ 2,6 s/m**. To je jediné, co k závislosti na výšce máme, a
+přenáší se z *malorozměrné laboratorní* studie se studenty na plnorozměrný
+vlak. Absolutní průtoky se mezi těmito studiemi liší asi 2×, takže přenášet
+lze rozumně jen **přírůstek**, ne absolutní hodnotu.
+
+### Tabulka: zpoždění celkem (před + po) [s]
+
+| případ | výška | bez omezení | děti 3–10 | nesoucí dítě | senioři 60+ | s omezením | podklad |
+|---|---|---|---|---|---|---|---|
+| vysoké nástupiště 760 mm | 490 mm | 0 | 0 | 0 | 0 | 0 | **měřeno**, typ 0 |
+| nízké nástupiště 550 mm | 700 mm | 0 | 2,9 | 1,9 | 2,9 | 2,1 | extrapolace |
+| **terén (experiment)** | **750 mm** | **0** | **3,0** | **2,0** | **3,0** | **2,25** | **měřeno**, typ 2, Tab. 11 |
+| lávka, náš model | 1000 mm | 0,7 | 3,7 | 2,7 | 3,7 | 2,9 | extrapolace |
+| kolejiště bez pomůcky | 1250 mm | 1,3 | 4,3 | 3,3 | 4,3 | 3,6 | extrapolace |
+
+Výšky odvozené od podlahy Viaggio Comfort 1250 mm nad TK; nástupiště
+550 a 760 mm dle TSI INF.
+
+### Vážený průměr populace (složení dle Tabulky 2 publikace)
+
+| výška | vážený průměr | podklad |
+|---|---|---|
+| 490 mm | **0,00 s** | měřeno |
+| 700 mm | 0,63 s | extrapolace |
+| **750 mm** | **0,67 s** | **měřeno** |
+| **1000 mm** | **1,32 s** | extrapolace — **náš model** |
+| 1250 mm | 1,97 s | extrapolace |
+
+**Pro model s 1000 mm tedy 1,32 s jako jedna konstanta**, nebo hodnoty po
+profilech ze sloupců výše. Nikoli 3 s.
+
+### Nezávislá podpora směru
+
+Pro velké výšky existují absolutní průtoky z tunelových experimentů, které
+extrapolaci nezávisle podpírají:
+
+- Oswald et al. (2010), VD **1150 mm**, 439 osob: 0,325 os./s
+- Fridolf et al. (2016), VD **1400 mm**, 135 osob, částečně žebříky: 0,19–0,22 os./s
+
+Obě leží hluboko pod Najmanové 0,95 os./s (900 mm dveře, 750 mm výška), což
+je s rostoucím zpožděním konzistentní. Nejde ale o tentýž setup, takže je to
+podpora **směru**, ne kalibrace hodnoty.
+
+### Povrch působí stejně silně jako výška
+
+Nález, který stojí za pozornost víc než extrapolace sama. Markos & Pollard
+(2015), **týž experiment**, schůdky:
+
+| poslední stupeň na | výška | průtok |
+|---|---|---|
+| nízké nástupiště | 380 mm | 0,69 os./s |
+| terén (se stupátkem) | 410 mm | 0,34 os./s |
+
+Prakticky **stejná výška, poloviční průtok**. Rozdíl nedělá výška, ale
+**povrch** — nástupiště je rovná definovaná plocha, terén je štěrkové lože.
+
+**Důsledek pro nás:** snížená evakuační lávka je rovná definovaná plocha,
+tedy blíž nástupišti než terénu. Zpoždění z Tabulky 11, měřená při seskoku
+na **terén**, jsou proto pro lávku pravděpodobně **konzervativní** — podle
+tohoto srovnání možná až o faktor 2.
+
+Extrapolace na výšku (nahoru) a konzervativnost povrchu (dolů) **působí
+proti sobě** a jejich souhrnná chyba není z dostupných dat rozhodnutelná.
+Jestli má být model v safety aplikaci na bezpečné straně, je vhodnější
+nekrátit o povrch a extrapolaci na výšku ponechat.
+
+---
+
 ## 4. Tři výhrady, které je nutné vzít v úvahu
 
 ### 4.1 Výškový rozdíl: 750 mm vs. našich 1000 mm
 
 Experiment měřil **750 mm**. Náš model ICE3neo má podlahu na z = 1,5 a lávku
-na z = 0,5, tedy **1000 mm**, o třetinu víc. Zpoždění z Tabulky 11 jsou
-proto **dolní odhad**; publikace vztah zpoždění na výšce nemeří a
-extrapolace na 1,0 m není podložená.
+na z = 0,5, tedy **1000 mm**, o třetinu víc. Přepočet je v sekci 3b a stojí na
+sklonu 2,6 s/m z Fridolf et al. (2014). Je to **extrapolace, ne měření** —
+jediný stejno-setupový pár dvou výšek v literatuře, přenesený
+z malorozměrné laboratoře na plnorozměrný vlak.
 
 ### 4.2 Jiný mechanismus: seskok na terén vs. rampa
 
