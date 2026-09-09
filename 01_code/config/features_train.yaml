@@ -404,6 +404,17 @@ occupancy:
     # Puvodni rozsah [0.10, 1.60] zustava zaznamenany jako cilovy.
     range: [0.5, 1.0]
     range_target: [0.10, 1.60]
+    # Zkoseno k vysokym obsazenostem: surogatni model tunelove varianty
+    # PODHODNOCOVAL na scenarich s vysokou hustotou, takze vzorky maji byt
+    # tam, kde ta chyba je. LF = lo + (hi-lo) * u**(1/k), u ~ U[0,1].
+    # Merene na 200000 tazich pri k=2: 64 % scenaru nad 0,8, 36 % nad 0,9,
+    # median 0,854, a 4 % pod 0,6, takze spodni konec zustava zastoupeny.
+    #
+    # Rozsah se ZAMERNE neposouva nahoru. Dolni hranice 0,7 by ze vseho
+    # pod ni udelala extrapolaci a MODEL_VALIDITY_RANGES by musely
+    # poloprazdnou soupravu odmitnout misto odpovedet mene presne.
+    sampling: power
+    sampling_exponent: 2
     source: "provozni obsazenost; > 1.0 = stojici cestujici"
     note: >
       Kazdy vagon je drzen v [0.5, 1.0] sve kapacity, viz

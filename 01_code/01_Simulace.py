@@ -76,6 +76,124 @@ from train_assembly import (
 logger = logging.getLogger(__name__)
 
 
+DEFAULT_CAMPAIGN_YAML = (Path(__file__).resolve().parent / "config"
+                         / "campaign.yaml")
+
+
+def compact_consist(consist: "list[str] | str") -> str:
+    """celo+standard+standard+... -> celo+2x standard+..., so the plan table
+    stays readable at 16 wagons."""
+    parts = consist.split("+") if isinstance(consist, str) else list(consist)
+    out = []
+    for kind in parts:
+        if out and out[-1][0] == kind:
+            out[-1][1] += 1
+        else:
+            out.append([kind, 1])
+    return "+".join(k if n == 1 else f"{n}x{k}" for k, n in out)
+
+
+#: Columns of the per-scenario plan, in the order they are printed.
+PLAN_COLUMNS = [
+    ("Scenario", "{:>8}", "scenar"),
+    ("CountWagons", "{:>4}", "voz"),
+    ("ConsistShort", "{:<30}", "skladba"),
+    ("LoadFactor", "{:>6.3f}", "LF"),
+    ("CountOccupants", "{:>6}", "osob"),
+    ("CountOccPerWagonMax", "{:>5}", "max/v"),
+    ("CountOccPerWagonStd", "{:>6.1f}", "std/v"),
+    ("WidthWalkway", "{:>6.2f}", "lavka"),
+    ("WidthStationExit", "{:>6.2f}", "exit"),
+    ("ExitSpacing", "{:>7.1f}", "rozest"),
+    ("TrainOffsetRatio", "{:>6.3f}", "poloha"),
+    ("ExitAheadAvailable", "{:>4.0f}", "vpred"),
+    ("ExitBehindAvailable", "{:>4.0f}", "vzad"),
+]
+
+
+def print_plan(rows: list[dict]) -> None:
+    """The parameter table, and what the draws actually came out as."""
+    header = " ".join(
+        lbl.rjust(len(fmt.format(0 if ":" in fmt and "s" not in fmt else "")))
+        if False else lbl
+        for _, fmt, lbl in PLAN_COLUMNS)
+    logger.info("")
+    logger.info("PLAN KAMPANE - co se meni scenar od scenare")
+    widths = []
+    for key, fmt, lbl in PLAN_COLUMNS:
+        try:
+            sample = fmt.format(0 if "f" in fmt or "d" in fmt else "")
+        except (ValueError, TypeError):
+            sample = fmt.format("")
+        widths.append(max(len(sample), len(lbl)))
+    logger.info("  " + " ".join(lbl.rjust(w)
+                                for (_, _, lbl), w in zip(PLAN_COLUMNS,
+                                                          widths)))
+    for r in rows:
+        r = {**r, "ConsistShort": compact_consist(r.get("Consist", ""))}
+        cells = []
+        for (key, fmt, _), w in zip(PLAN_COLUMNS, widths):
+            v = r.get(key, "")
+            try:
+                cells.append(fmt.format(v).rjust(w))
+            except (ValueError, TypeError):
+                cells.append(str(v).rjust(w))
+        logger.info("  " + " ".join(cells))
+
+    ok = [r for r in rows if r.get("LoadFactor") is not None]
+    if not ok:
+        return
+    lf = sorted(float(r["LoadFactor"]) for r in ok)
+    n = len(lf)
+    logger.info("")
+    logger.info("REALIZOVANE ROZDELENI (%d scenaru)", n)
+    logger.info("  LoadFactor   min %.3f  median %.3f  max %.3f",
+                lf[0], lf[n // 2], lf[-1])
+    logger.info("               nad 0,8 %.0f %%   nad 0,9 %.0f %%   "
+                "pod 0,6 %.0f %%",
+                100 * sum(x > 0.8 for x in lf) / n,
+                100 * sum(x > 0.9 for x in lf) / n,
+                100 * sum(x < 0.6 for x in lf) / n)
+    wag = [int(r["CountWagons"]) for r in ok if r.get("CountWagons")]
+    if wag:
+        logger.info("  vagonu       min %d  median %d  max %d",
+                    min(wag), sorted(wag)[len(wag) // 2], max(wag))
+    occ = [int(r["CountOccupants"]) for r in ok
+           if r.get("CountOccupants") not in (None, "")]
+    if occ:
+        logger.info("  osob         min %d  median %d  max %d  celkem %d",
+                    min(occ), sorted(occ)[len(occ) // 2], max(occ), sum(occ))
+    blocked = sum(1 for r in ok
+                  if r.get("ExitAheadAvailable") == 0.0
+                  or r.get("ExitBehindAvailable") == 0.0)
+    logger.info("  zablokovany exit v %d z %d scenaru (%.0f %%)",
+                blocked, n, 100 * blocked / n)
+
+
+def load_campaign(path: Path) -> dict:
+    """Campaign-wide knobs. Feature ranges stay in features_train.yaml.
+
+    Kept apart on purpose: a range belongs next to its normative citation,
+    while these govern the campaign as a whole and a reader should be able
+    to see them without opening Python.
+    """
+    with path.open(encoding="utf-8") as fh:
+        cfg = yaml.safe_load(fh) or {}
+    run = cfg.get("run") or {}
+    occ = cfg.get("occupancy") or {}
+    exits = cfg.get("exits") or {}
+    return {
+        "n_scenarios": int(run.get("n_scenarios", 10)),
+        "seed": int(run.get("seed", 42)),
+        "min_wagons": int(run.get("min_wagons", 3)),
+        "max_wagons": int(run.get("max_wagons", 16)),
+        "max_time": float(run.get("max_time", 10000.0)),
+        "p_one_blocked": float(exits.get("p_one_blocked", 0.3)),
+        "occ_min_factor": float(occ.get("min_factor", 0.2)),
+        "occ_dispersion": float(occ.get("dispersion", 60.0)),
+    }
+
+
 def module_capacity_of(catalogue: dict, kind: str, cache: dict) -> int:
     """Seat capacity of a wagon type, read once per type.
 
@@ -91,37 +209,17 @@ def module_capacity_of(catalogue: dict, kind: str, cache: dict) -> int:
 
 SCRIPT = "01_Simulace.py"
 
-#: max_time written into every scenario, overriding the 3600 s the modules
-#: ship with. See the module docstring of raise_maxtime for the measurements
-#: behind the value: worst sampled corner 2797 s, so 10000 s leaves 3.6x.
-#: Censoring is what makes a surrogate UNDERPREDICT at high density, and it
-#: cannot be fixed by sampling more of the same truncated runs.
-SCENARIO_MAX_TIME = 10000.0
+# Parametry kampane ziji v config/campaign.yaml, ne zde: kampan se ma dat
+# spustit a precist bez otevirani Pythonu. load_campaign() je nacte a
+# hodnoty z prikazove radky je prebijeji. Odvodneni kazde z nich, vcetne
+# merenych cisel, je v komentarich toho souboru.
+#
+# Rozsahy a rozdeleni jednotlivych features tam NEJSOU - ty patri do
+# features_train.yaml ke svym normativnim citacim (pravidlo 1 a 3 v
+# CLAUDE.md).
 
 #: The single max_time line in [param].
 MAX_TIME_RE = re.compile(r"(?m)^(max_time\s+)\S+$")
-
-#: Occupancy: LoadFactor is drawn per scenario and allocate_occupancy
-#: spreads it over the wagons. Every wagon stays within
-#: [OCCUPANCY_MIN_FACTOR, 1.0] of its own capacity, so the unevenness is
-#: largest in the middle of the LoadFactor range and vanishes at both ends
-#: -- see allocate_occupancy for why those cannot both be free.
-OCCUPANCY_MIN_FACTOR = 0.5
-#: Dirichlet concentration over the capacity shares. Lower means more
-#: uneven wagons.
-#:
-#: MERENO, ze nerovnomernost na RSET pusobi: pri stejnem celkovem poctu
-#: osob a LoadFactor 0,80 dala rovnomerna souprava 665,4 s a extremne
-#: nerovnomerna 723,8 s, tedy +8,8 %. LoadFactor sam o sobe RSET
-#: nepredpovi a nesena informace je v CountOccPerWagonMax. Pri LoadFactor
-#: 0,60 byl efekt jen +1,4 % a nemonotonni, takze pri nizkem obsazeni
-#: neprokazany - dva body, jedna souprava, jeden seed na variantu.
-#:
-#: Tato hodnota NENI fyzikalni parametr a nepotrebuje normativni podklad:
-#: pro surogat nejde o to, aby vzorkovaci rozdeleni odpovidalo provozu,
-#: ale aby POKRYLO vstupni prostor, na ktery se model bude ptat. Sirsi
-#: rozptyl nez realny je proto bezpecny smer, uzsi nikoli.
-OCCUPANCY_DISPERSION = 60.0
 
 #: Sampled walkway variable -> WalkwayParams field.
 WALKWAY_VARS = {
@@ -138,7 +236,7 @@ WALKWAY_VARS = {
 P_ONE_EXIT_BLOCKED = 0.3
 
 
-def feature_ranges(names) -> dict[str, tuple[float, float, str]]:
+def feature_ranges(names) -> dict[str, tuple[float, float, str, float]]:
     """Range and sampling distribution per feature, from features_train.yaml.
 
     The distribution belongs next to the range and its justification, not in
@@ -161,24 +259,44 @@ def feature_ranges(names) -> dict[str, tuple[float, float, str]]:
                 f"Feature {name!r} has no range in features_train.yaml, so it "
                 "cannot be sampled. Add one with a normative source."
             )
-        dist = (spec_by_name.get(name) or {}).get("sampling", "uniform")
-        if dist not in ("uniform", "log_uniform"):
+        spec = spec_by_name.get(name) or {}
+        dist = spec.get("sampling", "uniform")
+        if dist not in ("uniform", "log_uniform", "power"):
             raise AssemblyError(
                 f"Feature {name!r} declares sampling {dist!r}; known: "
-                "uniform, log_uniform."
+                "uniform, log_uniform, power."
             )
+        exponent = float(spec.get("sampling_exponent", 1.0))
+        if dist == "power" and exponent == 1.0:
+            logger.warning(
+                "Feature %r is declared sampling power but no "
+                "sampling_exponent, so it draws uniformly", name)
         if dist == "log_uniform" and bounds[0] <= 0:
             raise AssemblyError(
                 f"Feature {name!r} is log_uniform but its range starts at "
                 f"{bounds[0]}; a log scale needs a positive lower bound."
             )
-        out[name] = (bounds[0], bounds[1], dist)
+        out[name] = (bounds[0], bounds[1], dist, exponent)
     return out
 
 
-def draw(rng: np.random.Generator, lo: float, hi: float, dist: str) -> float:
+def draw(rng: np.random.Generator, lo: float, hi: float, dist: str,
+         exponent: float = 1.0) -> float:
+    """One variate for a scenario parameter.
+
+    `power` skews toward the upper bound: lo + (hi-lo) * u**(1/k) for
+    u ~ U[0,1], so k > 1 concentrates draws near hi while still reaching lo.
+    It exists for LoadFactor, where the error to be reduced sits at high
+    occupancy but the low end must stay inside the model's validity.
+    """
     if dist == "log_uniform":
         return float(np.exp(rng.uniform(np.log(lo), np.log(hi))))
+    if dist == "power":
+        if exponent <= 0:
+            raise AssemblyError(
+                f"sampling power needs a positive exponent, got {exponent}")
+        u = float(rng.uniform(0.0, 1.0))
+        return float(lo + (hi - lo) * u ** (1.0 / exponent))
     return float(rng.uniform(lo, hi))
 
 
@@ -212,12 +330,15 @@ def sample_consist(rng: np.random.Generator, catalogue: dict,
 
 def build_parser():
     parser = base_parser(__doc__.strip().splitlines()[0])
-    parser.add_argument("--n-scenarios", type=int, default=10,
+    parser.add_argument("--n-scenarios", type=int, default=None,
                         help="Number of scenarios to sample.")
     parser.add_argument("--modules", type=Path,
                         default=Path(__file__).resolve().parent
                         / "config" / "train_modules.yaml",
                         help="Wagon module catalogue.")
+    parser.add_argument("--campaign", type=Path,
+                        default=DEFAULT_CAMPAIGN_YAML,
+                        help="campaign.yaml s parametry kampane")
     parser.add_argument("--profiles", type=Path, default=None,
                         help="occupant_profiles.yaml; default je soubor "
                              "vedle --modules")
@@ -226,9 +347,9 @@ def build_parser():
     parser.add_argument("--out-dir", type=Path, default=None,
                         help="Where to write the models; default is "
                              "03_data/00_raw/scenarios (git-ignored).")
-    parser.add_argument("--min-wagons", type=int, default=3)
+    parser.add_argument("--min-wagons", type=int, default=None)
     parser.add_argument(
-        "--max-wagons", type=int, default=16,
+        "--max-wagons", type=int, default=None,
         help="16 vozu = ~392 m, tedy limit delky interoperabilni "
              "vysokorychlostni soupravy 400 m (TSI INF).",
     )
@@ -256,6 +377,25 @@ def main(argv=None) -> int:
     logger.info("profily: %s (%s)", ", ".join(
         spec.get("pathfinder_name", k) for k, spec in profiles_cfg.items()),
         profiles_path.name)
+    camp = load_campaign(args.campaign)
+    # CLI wins over the file; both are reported so a run can be reproduced
+    # from the log alone.
+    for key, flag in (("n_scenarios", args.n_scenarios),
+                      ("min_wagons", args.min_wagons),
+                      ("max_wagons", args.max_wagons)):
+        if flag is not None:
+            camp[key] = flag
+    if args.seed is not None:
+        camp["seed"] = args.seed
+    logger.info("kampan: %s", args.campaign.name)
+    logger.info("  scenaru %d, seed %d, vagonu %d-%d, max_time %g s",
+                camp["n_scenarios"], camp["seed"], camp["min_wagons"],
+                camp["max_wagons"], camp["max_time"])
+    logger.info("  jeden exit zablokovan s p=%.2f; obsazenost vagonu v "
+                "[%.2f, 1.0] kapacity, dispersion %g",
+                camp["p_one_blocked"], camp["occ_min_factor"],
+                camp["occ_dispersion"])
+
     if walkway_spec is None:
         logger.error("Unknown walkway %r. Available: %s", args.walkway,
                      sorted((cfg.get("walkway") or {})))
@@ -264,47 +404,51 @@ def main(argv=None) -> int:
     out_dir = args.out_dir or (Path(paths["data"]["raw"]) / "scenarios")
 
     # MT19937 for the parametric variates, PCG64 for discrete composition.
-    param_rng = np.random.Generator(np.random.MT19937(args.seed))
-    consist_rng = np.random.Generator(np.random.PCG64(args.seed))
-    occ_rng = random.Random(args.seed)
+    param_rng = np.random.Generator(np.random.MT19937(camp["seed"]))
+    consist_rng = np.random.Generator(np.random.PCG64(camp["seed"]))
+    occ_rng = random.Random(camp["seed"])
     logger.info("RNG: MT19937(seed=%d) parametry, PCG64(seed=%d) skladba, "
-                "Random(seed=%d) obsazenost", args.seed, args.seed, args.seed)
+                "Random(seed=%d) obsazenost", camp["seed"], camp["seed"],
+                camp["seed"])
 
     try:
         ranges = feature_ranges(WALKWAY_VARS)
     except AssemblyError as exc:
         logger.error("%s", exc)
         return 1
-    for name, (lo, hi, dist) in ranges.items():
-        logger.info("  %-18s [%g, %g] %-11s -> WalkwayParams.%s",
-                    name, lo, hi, dist, WALKWAY_VARS[name])
+    for name, (lo, hi, dist, expo) in ranges.items():
+        logger.info("  %-18s [%g, %g] %-11s%s -> WalkwayParams.%s",
+                    name, lo, hi, dist,
+                    f" k={expo:g}" if dist == "power" else "",
+                    WALKWAY_VARS[name])
 
     try:
-        load_lo, load_hi, load_dist = feature_ranges(
+        load_lo, load_hi, load_dist, load_expo = feature_ranges(
             {"LoadFactor": None})["LoadFactor"]
     except AssemblyError as exc:
         logger.error("%s", exc)
         return 1
-    logger.info("  %-18s [%g, %g] %-11s -> obsazenost, kazdy vagon v "
+    logger.info("  %-18s [%g, %g] %-11s%s -> obsazenost, kazdy vagon v "
                 "[%g, 1.0] kapacity", "LoadFactor", load_lo, load_hi,
-                load_dist, OCCUPANCY_MIN_FACTOR)
-    if load_lo < OCCUPANCY_MIN_FACTOR:
+                load_dist, f" k={load_expo:g}" if load_dist == "power" else "",
+                camp["occ_min_factor"])
+    if load_lo < camp["occ_min_factor"]:
         logger.warning(
             "LoadFactor lower bound %g is below the per-wagon floor %g, so "
             "scenarios under the floor get clamped and the declared range is "
-            "not what gets sampled", load_lo, OCCUPANCY_MIN_FACTOR)
+            "not what gets sampled", load_lo, camp["occ_min_factor"])
 
     base_params = WalkwayParams.from_spec(walkway_spec)
     cap_cache: dict[str, int] = {}
     rows: list[dict] = []
     failures = 0
 
-    for i in range(args.n_scenarios):
+    for i in range(camp["n_scenarios"]):
         scenario = 2000 + i
-        drawn = {name: draw(param_rng, lo, hi, dist)
-                 for name, (lo, hi, dist) in ranges.items()}
+        drawn = {name: draw(param_rng, lo, hi, dist, expo)
+                 for name, (lo, hi, dist, expo) in ranges.items()}
         consist = sample_consist(consist_rng, catalogue,
-                                 args.min_wagons, args.max_wagons)
+                                 camp["min_wagons"], camp["max_wagons"])
 
         params = WalkwayParams(**{**base_params.__dict__})
         for name, field in WALKWAY_VARS.items():
@@ -312,14 +456,15 @@ def main(argv=None) -> int:
 
         capacities = [module_capacity_of(catalogue, kind, cap_cache)
                       for kind in consist]
-        load_factor = draw(param_rng, load_lo, load_hi, load_dist)
+        load_factor = draw(param_rng, load_lo, load_hi, load_dist,
+                           load_expo)
         occupancy = allocate_occupancy(capacities, load_factor, occ_rng,
-                                       OCCUPANCY_DISPERSION,
-                                       OCCUPANCY_MIN_FACTOR)
+                                       camp["occ_dispersion"],
+                                       camp["occ_min_factor"])
         drawn["LoadFactor"] = load_factor
 
         blocked = None
-        if param_rng.random() < P_ONE_EXIT_BLOCKED:
+        if param_rng.random() < camp["p_one_blocked"]:
             blocked = "ahead" if param_rng.random() < 0.5 else "behind"
             params.exit_ahead_available = blocked != "ahead"
             params.exit_behind_available = blocked != "behind"
@@ -331,11 +476,23 @@ def main(argv=None) -> int:
             "Consist": "+".join(consist),
             "CountWagons": len(consist),
             **{k: round(v, 4) for k, v in drawn.items()},
-            "seed": args.seed,
+            "seed": camp["seed"],
         }
 
         if args.dry_run:
-            rows.append({**row, "status": "dry-run", "model": ""})
+            rows.append({
+                **row,
+                "CountOccupants": sum(occupancy),
+                "CountOccPerWagonMean": round(
+                    statistics.mean(occupancy), 2),
+                "CountOccPerWagonMax": max(occupancy),
+                "CountOccPerWagonStd": round(
+                    statistics.pstdev(occupancy) if len(occupancy) > 1
+                    else 0.0, 2),
+                "LoadFactorRealised": round(
+                    sum(occupancy) / sum(capacities), 4),
+                "status": "dry-run", "model": "",
+            })
             continue
 
         target = out_dir / f"{scenario}" / f"{scenario}.txt"
@@ -348,13 +505,13 @@ def main(argv=None) -> int:
             # colour palette, leaving profiles indistinguishable in the
             # viewer.
             model = assemble(consist, catalogue, name=str(scenario),
-                             seed=args.seed, token=token, tol=args.tol
+                             seed=camp["seed"], token=token, tol=args.tol
                              if hasattr(args, "tol") else 1e-2,
                              walkway_spec=walkway_spec,
                              walkway_params=params,
                              profiles=profiles_cfg,
                              occupancy=occupancy,
-                             occupancy_seed=args.seed + i)
+                             occupancy_seed=camp["seed"] + i)
             problems = integrity_check(model, len(consist))
             if problems:
                 raise AssemblyError("; ".join(problems[:3]))
@@ -364,7 +521,7 @@ def main(argv=None) -> int:
             # number, and it would land on exactly the high-density rows.
             txt = target.read_text(encoding="utf-8")
             txt, n_mt = re.subn(MAX_TIME_RE,
-                                lambda m: f"{m.group(1)}{SCENARIO_MAX_TIME}",
+                                lambda m: f'{m.group(1)}{camp["max_time"]}',
                                 txt)
             if n_mt != 1:
                 raise AssemblyError(
@@ -421,6 +578,7 @@ def main(argv=None) -> int:
         writer = csv.DictWriter(fh, fieldnames=fields, restval="")
         writer.writeheader()
         writer.writerows(rows)
+    print_plan(rows)
     logger.info("manifest: %s (%d scenaru, %d selhalo)",
                 manifest, len(rows), failures)
 

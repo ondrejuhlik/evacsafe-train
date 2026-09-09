@@ -1,0 +1,107 @@
+# ============================================================
+# campaign.yaml - vsechny parametry simulacni kampane na jednom miste
+#
+# Tento soubor je urceny k tomu, aby se kampan dala spustit a precist
+# bez otevirani Pythonu. Co v nem NENI: rozsahy a rozdeleni jednotlivych
+# features - ty ziji v features_train.yaml u svych normativnich citaci,
+# protoze tam patri (pravidlo 1 a 3 v CLAUDE.md). Zde jsou jen veci,
+# ktere ridi KAMPAN jako celek.
+#
+# Prehled toho, co se pri kazdem scenari meni, vypise:
+#     python 01_code/01_Simulace.py --dry-run
+# ============================================================
+
+version: 1
+
+# ------------------------------------------------------------
+# Rozsah kampane
+# ------------------------------------------------------------
+run:
+  # Kolik scenaru vygenerovat. Kazdy scenar je jedna geometrie a jedno
+  # obsazeni; opakovane behy tehoz scenaru se resi az v 02_Dataset.py,
+  # protoze GroupKFold se dela podle Scenario.
+  n_scenarios: 10
+
+  # Seed. Reprodukovatelnost cele kampane visi na nem, takze se zapisuje
+  # do manifestu ke kazdemu radku.
+  seed: 42
+
+  # Delka soupravy. 16 je maximum pro vysokorychlostni soupravy v EU.
+  min_wagons: 3
+  max_wagons: 16
+
+  # max_time zapsany do kazdeho scenare, prepisuje 3600 s z modulu.
+  #
+  # MERENO: typicky scenar (16 vagonu, LoadFactor 1,0, 1118 osob) dal RSET
+  # 754 s, ale nejhorsi kout vzorkovaneho prostoru (navic rozestup 500 m,
+  # jeden exit zablokovany, vlak na opacnem konci, lavka 0,7 m) dal 2797 s
+  # pri draze 860 m. Proti 3600 s je to rezerva 1,29x, coz je pri zkoseni
+  # k vysokym obsazenostem prilis tenke.
+  #
+  # Cenzura je presne ten mechanismus, ktery vyrabi PODHODNOCENI na vysoke
+  # hustote: utnuty beh zapise nizsi RSET, nez jaky je, systematicky tam,
+  # kde behy trvaji nejdele. Zvyseni je zdarma - solver konci, kdyz uz
+  # nikdo nemuze postoupit, ne na max_time.
+  max_time: 10000.0
+
+# ------------------------------------------------------------
+# Dostupnost exitu
+# ------------------------------------------------------------
+exits:
+  # S jakou pravdepodobnosti je jeden z dvou exitu nedostupny. Ktery,
+  # se rozhoduje 50/50. Zablokovany exit je nejsilnejsi jednotlivy vstup,
+  # jaky jsme merili: 389,4 -> 974,8 s, tedy +150 %.
+  p_one_blocked: 0.3
+
+# ------------------------------------------------------------
+# Obsazenost
+# ------------------------------------------------------------
+# Rozsah a rozdeleni LoadFactoru jsou ve features_train.yaml, vcetne
+# odvodneni, proc je zkoseny k vysokym hodnotam (power, exponent 2).
+# Zde je jen to, jak se ten soucet rozprostre po vagonech.
+occupancy:
+  # Kazdy vagon zustane v [min_factor, 1.0] sve kapacity.
+  #
+  # Ten strop a plne pokryti rozsahu LoadFactoru nemohou byt oba volne:
+  # pri LoadFactor == min_factor musi byt vsechny vagony presne na
+  # podlaze, takze nerovnomernost tam nutne zmizi. Snizeno z 0,5 na 0,2
+  # prave proto, aby rozptyl nezmizel na spodnim konci rozsahu.
+  min_factor: 0.2
+
+  # Dirichletova koncentrace nad podily kapacit. Nizsi = nerovnomernejsi.
+  #
+  # MERENO, ze nerovnomernost na RSET pusobi: pri stejnem celkovem poctu
+  # osob a LoadFactor 0,80 dala rovnomerna souprava 665,4 s a extremne
+  # nerovnomerna 723,8 s, tedy +8,8 %. LoadFactor sam RSET nepredpovi a
+  # nesena informace je v CountOccPerWagonMax. Pri LoadFactor 0,60 byl
+  # efekt jen +1,4 % a nemonotonni, takze pri nizkem obsazeni
+  # neprokazany.
+  #
+  # NENI to fyzikalni parametr a nepotrebuje normativni podklad: pro
+  # surogat nejde o soulad s provozem, ale o POKRYTI vstupniho prostoru,
+  # na ktery se model bude ptat. Sirsi rozptyl nez realny je bezpecny
+  # smer, uzsi nikoli.
+  dispersion: 60.0
+
+# ------------------------------------------------------------
+# CO SE JESTE NEMENI - stav k prvni kampani
+# ------------------------------------------------------------
+# Aby bylo pri cteni manifestu jasne, co je promenna a co konstanta:
+#
+#   MENI SE   delka a skladba soupravy, sirka lavky, sirka exitu,
+#             rozestup exitu, poloha vlaku mezi nimi, dostupnost exitu,
+#             obsazenost soupravy a jeji rozdeleni po vagonech
+#
+#   NEMENI SE slozeni populace. RatioChildren, RatioElderly, RatioPRM a
+#             RatioLuggage jsou ve features_train.yaml deklarovane s
+#             rozsahy, ale nevzorkuji se - podily jsou zafixovane v
+#             modulech (Adult 48 % / Child 27 % / Senior 25 %). Tri z
+#             nich maji navic source: TODO, takze podle pravidla 3 v
+#             CLAUDE.md se rozsah bez normativni kotvy nema pouzivat.
+#
+#   NEMENI SE profily Carrying_child a Crunches se do kampane nedostanou;
+#             inject_profiles se v 01_Simulace.py nevola.
+#
+# Prvni kampan je proto test pipeline, ne trenovaci data: cast features,
+# ktere maji nest fyziku populace, jsou zatim konstanty.
+# ------------------------------------------------------------
