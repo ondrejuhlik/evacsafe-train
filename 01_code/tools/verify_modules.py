@@ -199,6 +199,28 @@ def profile_rows(model: PathfinderModel) -> dict[str, dict]:
     return out
 
 
+def behaviour_rows(model: PathfinderModel) -> dict[int, tuple[str, str]]:
+    """index -> (name, script) for [behaviors]."""
+    out = {}
+    for i, row in enumerate(model.lookup("[behaviors]")):
+        if not row.strip():
+            continue
+        nm = re.search(r'"name":"([^"]*)"', row)
+        sc = re.search(r'"script":"([^"]*)"', row)
+        out[i] = (nm.group(1) if nm else f"<bez jmena {i}>",
+                  sc.group(1) if sc else "")
+    return out
+
+
+def profile_index_names(model: PathfinderModel) -> dict[int, str]:
+    out = {}
+    for i, row in enumerate(model.lookup("[profiles]")):
+        m = re.search(r'"OccProfile\.NAME":"([^"]*)"', row)
+        if m:
+            out[i] = m.group(1)
+    return out
+
+
 def check_module(kind: str, path: Path, profiles_cfg: dict,
                  spec: dict) -> tuple[list[str], list[str]]:
     """Return (problems, notes) for one module."""
@@ -382,6 +404,52 @@ def check_module(kind: str, path: Path, profiles_cfg: dict,
         counts[prof_by_idx.get(occ.data.get("profile"), "?")] += 1
     notes.append("osob: " + ", ".join(
         f"{k}={v}" for k, v in sorted(counts.items())) or "zadne")
+
+    # --- profile x behaviour pairing in [occupants]
+    # The profile mix becomes a dataset variable, so every occupant must
+    # carry the behaviour belonging to its profile -- otherwise an adult
+    # descends with a senior's delay and the mix means nothing.
+    beh = behaviour_rows(model)
+    pidx = profile_index_names(model)
+    want_beh = {sp["pathfinder_name"]: sp.get("pathfinder_behavior")
+                for sp in profiles_cfg.values() if "pathfinder_name" in sp}
+    pairs: dict[tuple, int] = defaultdict(int)
+    for occ in model.occupants:
+        pn = pidx.get(occ.data.get("profile"))
+        bn = beh.get(occ.data.get("behavior"), ("?", ""))[0]
+        pairs[(pn, bn)] += 1
+    bad = 0
+    for (pn, bn), n in sorted(pairs.items(), key=lambda kv: -kv[1]):
+        target = want_beh.get(pn)
+        if target is None:          # e.g. wheelchair, paired at assembly
+            continue
+        if bn != target:
+            bad += n
+            problems.append(
+                f"parovani profil x behavior: {n} osob ma profil {pn!r} "
+                f"ale behavior {bn!r}; konfigurace zada {target!r}")
+    if not bad and pairs:
+        notes.append("parovani profil x behavior: v poradku u vsech "
+                     f"{sum(pairs.values())} osob")
+
+    # Behaviours of one name must not differ between modules; the assembler
+    # keeps the first and ignores the rest, so a difference here silently
+    # decides which delay a profile gets.
+    seen: dict[str, set] = defaultdict(set)
+    for name, script in beh.values():
+        seen[name].add(re.sub(r"goto room [\d,\s]+", "goto room *", script))
+    for name, scripts in sorted(seen.items()):
+        if len(scripts) > 1:
+            problems.append(f"behavior {name!r} ma v tomto modulu "
+                            f"{len(scripts)} verze scriptu")
+    # Pre-movement wait is the leading `wait` before any goto.
+    for i, (name, script) in sorted(beh.items()):
+        if not script:
+            continue
+        if not script.lstrip().startswith("wait"):
+            problems.append(
+                f"behavior {i} ({name!r}) nema premovement wait - osoba "
+                f"vyrazi v t=0, zatimco ostatni cekaji podle distribuce")
 
     n_override = sum(1 for o in model.occupants
                      if "OccProfile.MAXVEL" in o.data)

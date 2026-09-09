@@ -104,7 +104,7 @@ MUST_MATCH = ("[version]", "[component-restrictions]", "[attractor-filters]")
 #: references it, so the referencing rows can be rewritten to the merged
 #: indices before they are deduplicated.
 MERGED_LOOKUPS = ("[nodedisp]", "[distributions]", "[functions]",
-                  "[occshapes]", "[profiles]")
+                  "[occshapes]", "[profiles]", "[behaviors]")
 
 #: Which merged table each integer-valued [profiles] key indexes into.
 #: Anything integer-valued and absent from here is reported rather than
@@ -300,6 +300,21 @@ def _stable_hash(seed: int, instance: int, local_id: int, name: str) -> int:
     return int.from_bytes(digest[:8], "big", signed=True)
 
 
+def _remap_behaviour_row(body: str, dist_map: dict[int, int],
+                         module: str) -> str:
+    """Point a behaviour's `wait ... curve N` at the merged distributions."""
+    def sub(m: "re.Match") -> str:
+        old = int(m.group(2))
+        if old not in dist_map:
+            raise AssemblyError(
+                f"module {module!r}: behaviour references distribution "
+                f"{old}, which the module does not define"
+            )
+        return f"{m.group(1)}{dist_map[old]}"
+
+    return re.sub(r"(curve )(\d+)", sub, body)
+
+
 def _remap_occshape_row(body: str, dist_map: dict[int, int]) -> str:
     """Point an [occshapes] row's diameterdist at the merged distributions."""
     def sub(m: "re.Match") -> str:
@@ -371,6 +386,9 @@ def _merge_lookups(modules: Iterable[WagonModule]) -> tuple[
                 if section == "[occshapes]":
                     body = _remap_occshape_row(
                         body, maps["[distributions]"][mi])
+                elif section == "[behaviors]":
+                    body = _remap_behaviour_row(
+                        body, maps["[distributions]"][mi], mod.kind)
                 elif section == "[profiles]":
                     body = _remap_profile_row(
                         body,
@@ -378,7 +396,17 @@ def _merge_lookups(modules: Iterable[WagonModule]) -> tuple[
                          ("[occshapes]", "[functions]", "[distributions]")},
                         mod.kind,
                     )
-                key = " ".join(body.split())
+                if section == "[behaviors]":
+                    # Two fields must not decide identity. `goto room` holds
+                    # module-local room ids and is rewritten globally by
+                    # _rebuild_behaviour. `color` is cosmetic and each module
+                    # picked its own, which alone kept four copies of every
+                    # behaviour alive through the union.
+                    key = re.sub(r"goto room [\d,\s]+", "goto room *",
+                                 " ".join(body.split()))
+                    key = re.sub(r'"color":\[[^]]*\],?', "", key)
+                else:
+                    key = " ".join(body.split())
                 if key not in index_of:
                     index_of[key] = len(rows)
                     rows.append(body)
@@ -655,7 +683,17 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
                 new.data["profile"] = prof_map.get(
                     new.data["profile"], new.data["profile"]
                 )
-            new.data["behavior"] = 0
+            # Was `= 0`, which was safe while every module had one
+            # "Goto Any Exit" behaviour at index 0. With per-profile
+            # behaviours it handed all occupants celo's index 0, which is
+            # Senior, so every adult would have descended with a 3.65 s
+            # delay. Remap through this module's own map instead; the
+            # profile pairing is then enforced by
+            # _pair_behaviours_to_profiles.
+            beh_map = lookup_maps["[behaviors]"][idx]
+            old_beh = new.data.get("behavior")
+            if old_beh in beh_map:
+                new.data["behavior"] = beh_map[old_beh]
             out.occupants.append(new)
 
         # Events reference NODE ids.
@@ -716,6 +754,7 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
     _renumber_node_f2(out)
     _rebuild_behaviour(out, modules[0],
                        lookup_maps["[distributions]"][0])
+    _pair_behaviours_to_profiles(out, profiles)
     out.parked_occupants = _park_wheelchair_occupants(out, profiles)
     _rebuild_param(out, name)
     _rebuild_hierarchy(out, modules[0])
@@ -1570,28 +1609,9 @@ def _rebuild_behaviour(out: PathfinderModel, template: WagonModule,
     send occupants to rooms that no longer exist or, worse, to rooms that do
     exist but are the wrong ones -- a failure that does not raise.
     """
-    rows = template.model.lookup("[behaviors]")
+    rows = [r for r in out.lookup("[behaviors]") if r.strip()]
     if not rows:
         return
-    # `wait ... curve N` indexes [distributions], and the template's numbers
-    # are its own module's. After the merge they mean something else: celo
-    # holds the pre-movement and jump-delay constants at 8 and 9, oospo at
-    # 9 and 10. Rewrite them through the template's map.
-    if dist_map is not None:
-        def _curve(m: "re.Match") -> str:
-            old_i = int(m.group(2))
-            if old_i not in dist_map:
-                raise AssemblyError(
-                    f"behaviour references distribution {old_i}, absent from "
-                    f"module {template.kind!r}"
-                )
-            return f"{m.group(1)}{dist_map[old_i]}"
-
-        rows = [re.sub(r"(curve )(\d+)", _curve, r) for r in rows]
-        if any(a != b for a, b in zip(rows,
-                                      template.model.lookup("[behaviors]"))):
-            logger.info("[behaviors] curve indices remapped for %r",
-                        template.kind)
     exits = [i for i, n in enumerate(out.nodes) if "VYSTUP" in n.name.upper()]
     if not exits:
         logger.warning("No _VYSTUP rooms found; [behaviors] left as-is.")
@@ -1988,6 +2008,95 @@ def assign_occupants(out: PathfinderModel, ratios: dict[int, float],
         logger.info("profile %d assigned to %d of %d evacuating occupants "
                     "(%.1f %% requested)", prof_idx, len(chosen),
                     len(eligible), ratio * 100)
+    return counts
+
+
+def _pair_behaviours_to_profiles(out: PathfinderModel,
+                                 profiles: dict | None) -> dict[str, int]:
+    """Give every occupant the behaviour that belongs to its profile.
+
+    The profile mix is a dataset variable, so the profile-to-behaviour
+    pairing must be an invariant of the composed model rather than whatever
+    the GUI assigned when the module was exported. Pairing is by name:
+    occupant_profiles.yaml gives each profile a `pathfinder_behavior`, and
+    the occupant gets the behaviour with that name.
+
+    Occupants whose profile has no behaviour are left alone -- the wheelchair
+    profile is the case, and _park_wheelchair_occupants handles it -- and
+    every profile without a match is reported, because a silent miss means
+    someone descends with the wrong delay.
+    """
+    # First occurrence wins, and any further row under the same name is
+    # reported: if two modules exported a behaviour of one name with
+    # different scripts, picking silently would hand some profiles a
+    # different delay -- or, as happened here, a script missing its
+    # pre-movement wait entirely.
+    beh_index: dict[str, int] = {}
+    variants: dict[str, list[str]] = {}
+    for i, row in enumerate(out.lookup("[behaviors]")):
+        m = re.search(r'"name":"([^"]*)"', row)
+        if not m:
+            continue
+        name = m.group(1)
+        script = re.search(r'"script":"([^"]*)"', row)
+        norm = re.sub(r"goto room [\d,\s]+", "goto room *",
+                      script.group(1) if script else "")
+        variants.setdefault(name, [])
+        if norm not in variants[name]:
+            variants[name].append(norm)
+        beh_index.setdefault(name, i)
+    for name, vs in sorted(variants.items()):
+        if len(vs) > 1:
+            logger.warning(
+                "behaviour %r exists in %d different versions across the "
+                "modules; using the first and IGNORING the rest. Versions: "
+                "%s", name, len(vs), " | ".join(vs))
+
+    prof_name: dict[int, str] = {}
+    for i, row in enumerate(out.lookup("[profiles]")):
+        m = re.search(r'"OccProfile\.NAME":"([^"]*)"', row)
+        if m:
+            prof_name[i] = m.group(1)
+
+    wanted: dict[str, str] = {}
+    for spec in (profiles or {}).values():
+        pf = spec.get("pathfinder_name")
+        bh = spec.get("pathfinder_behavior")
+        if pf and bh:
+            wanted[pf] = bh
+
+    counts: dict[str, int] = {}
+    unmatched: dict[str, int] = {}
+    changed = 0
+    for occ in out.occupants:
+        pidx = occ.data.get("profile")
+        pname = prof_name.get(pidx)
+        if pname is None:
+            continue
+        bname = wanted.get(pname)
+        if bname is None or bname not in beh_index:
+            unmatched[pname] = unmatched.get(pname, 0) + 1
+            continue
+        target = beh_index[bname]
+        if occ.data.get("behavior") != target:
+            changed += 1
+        occ.data["behavior"] = target
+        counts[f"{pname} -> {bname}"] = counts.get(f"{pname} -> {bname}", 0) + 1
+
+    for pair, n in sorted(counts.items()):
+        logger.info("behaviour paired: %-34s %4d osob", pair, n)
+    if changed:
+        logger.info("behaviour reassigned for %d of %d occupants; the module "
+                    "exports had them paired differently", changed,
+                    len(out.occupants))
+    for pname, n in sorted(unmatched.items()):
+        spec_bh = wanted.get(pname)
+        logger.warning(
+            "profile %r (%d occupants) has no behaviour to pair with: "
+            "%s. Their descent delay is whatever the export left them.",
+            pname, n,
+            f"config asks for {spec_bh!r}, absent from [behaviors]"
+            if spec_bh else "no pathfinder_behavior in occupant_profiles.yaml")
     return counts
 
 

@@ -70,6 +70,7 @@ profiles:
   # ----------------------------------------------------------
   children:
     pathfinder_name: "Child"
+    pathfinder_behavior: "Child"
     speed:
       distribution: truncated_normal
       mean: 1.32
@@ -118,6 +119,7 @@ profiles:
   # ----------------------------------------------------------
   adults:
     pathfinder_name: "Adult"
+    pathfinder_behavior: "Adult"
     speed:
       distribution: truncated_normal
       mean: 0.95
@@ -197,6 +199,7 @@ profiles:
   # ----------------------------------------------------------
   seniors:
     pathfinder_name: "Senior"
+    pathfinder_behavior: "Senior"
     speed:
       distribution: truncated_normal
       mean: 0.70
@@ -250,6 +253,8 @@ profiles:
   # nemusel drzet jako konstanta v train_assembly.
   wheelchair:
     pathfinder_name: "Wheelchair"
+    # Zadny pathfinder_behavior: profil nechodi a behavior mu
+    # prirazuje _park_wheelchair_occupants.
     evacuates: false
     note: >
       Rychlost ani ramena se neuvadeji zamerne: profil nechodi, takze by
@@ -266,6 +271,7 @@ profiles:
   # ----------------------------------------------------------
   carrying_toddler:
     pathfinder_name: "Carrying a toddler"
+    pathfinder_behavior: "Carrying_child"
     speed:
       distribution: constant
       value: 0.94
@@ -317,6 +323,7 @@ profiles:
   # ----------------------------------------------------------
   with_disabilities:
     pathfinder_name: "With disabilities"
+    pathfinder_behavior: "Crunches"
     speed:
       distribution: truncated_normal
       mean: 0.94
