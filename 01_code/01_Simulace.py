@@ -55,6 +55,8 @@ from __future__ import annotations
 
 import csv
 import logging
+import statistics
+import random
 from pathlib import Path
 
 import numpy as np
@@ -64,13 +66,40 @@ from logging_setup import base_parser, log_run_header, resolve_paths, setup_logg
 from train_assembly import (
     AssemblyError,
     WalkwayParams,
+    allocate_occupancy,
     assemble,
     integrity_check,
+    module_capacity,
 )
 
 logger = logging.getLogger(__name__)
 
+
+def module_capacity_of(catalogue: dict, kind: str, cache: dict) -> int:
+    """Seat capacity of a wagon type, read once per type.
+
+    Read from the module rather than a table in the config: capacity is
+    whatever the authored model contains, and a table would drift the moment
+    a wagon is re-exported with a different seat count.
+    """
+    if kind not in cache:
+        from train_assembly import load_module
+        mod = load_module(kind, catalogue[kind], "PRECHOD", 1e-2)
+        cache[kind] = module_capacity(mod)
+    return cache[kind]
+
 SCRIPT = "01_Simulace.py"
+
+#: Occupancy: LoadFactor is drawn per scenario and allocate_occupancy
+#: spreads it over the wagons. Every wagon stays within
+#: [OCCUPANCY_MIN_FACTOR, 1.0] of its own capacity, so the unevenness is
+#: largest in the middle of the LoadFactor range and vanishes at both ends
+#: -- see allocate_occupancy for why those cannot both be free.
+OCCUPANCY_MIN_FACTOR = 0.5
+#: Dirichlet concentration over the capacity shares. Lower means more
+#: uneven wagons. A modelling choice, not a measurement.
+#: TODO: podklad pro nerovnomernost obsazeni vagonu ve skutecnem provozu.
+OCCUPANCY_DISPERSION = 60.0
 
 #: Sampled walkway variable -> WalkwayParams field.
 WALKWAY_VARS = {
@@ -215,8 +244,9 @@ def main(argv=None) -> int:
     # MT19937 for the parametric variates, PCG64 for discrete composition.
     param_rng = np.random.Generator(np.random.MT19937(args.seed))
     consist_rng = np.random.Generator(np.random.PCG64(args.seed))
-    logger.info("RNG: MT19937(seed=%d) parametry, PCG64(seed=%d) skladba",
-                args.seed, args.seed)
+    occ_rng = random.Random(args.seed)
+    logger.info("RNG: MT19937(seed=%d) parametry, PCG64(seed=%d) skladba, "
+                "Random(seed=%d) obsazenost", args.seed, args.seed, args.seed)
 
     try:
         ranges = feature_ranges(WALKWAY_VARS)
@@ -227,7 +257,23 @@ def main(argv=None) -> int:
         logger.info("  %-18s [%g, %g] %-11s -> WalkwayParams.%s",
                     name, lo, hi, dist, WALKWAY_VARS[name])
 
+    try:
+        load_lo, load_hi, load_dist = feature_ranges(
+            {"LoadFactor": None})["LoadFactor"]
+    except AssemblyError as exc:
+        logger.error("%s", exc)
+        return 1
+    logger.info("  %-18s [%g, %g] %-11s -> obsazenost, kazdy vagon v "
+                "[%g, 1.0] kapacity", "LoadFactor", load_lo, load_hi,
+                load_dist, OCCUPANCY_MIN_FACTOR)
+    if load_lo < OCCUPANCY_MIN_FACTOR:
+        logger.warning(
+            "LoadFactor lower bound %g is below the per-wagon floor %g, so "
+            "scenarios under the floor get clamped and the declared range is "
+            "not what gets sampled", load_lo, OCCUPANCY_MIN_FACTOR)
+
     base_params = WalkwayParams.from_spec(walkway_spec)
+    cap_cache: dict[str, int] = {}
     rows: list[dict] = []
     failures = 0
 
@@ -241,6 +287,14 @@ def main(argv=None) -> int:
         params = WalkwayParams(**{**base_params.__dict__})
         for name, field in WALKWAY_VARS.items():
             setattr(params, field, drawn[name])
+
+        capacities = [module_capacity_of(catalogue, kind, cap_cache)
+                      for kind in consist]
+        load_factor = draw(param_rng, load_lo, load_hi, load_dist)
+        occupancy = allocate_occupancy(capacities, load_factor, occ_rng,
+                                       OCCUPANCY_DISPERSION,
+                                       OCCUPANCY_MIN_FACTOR)
+        drawn["LoadFactor"] = load_factor
 
         blocked = None
         if param_rng.random() < P_ONE_EXIT_BLOCKED:
@@ -276,7 +330,9 @@ def main(argv=None) -> int:
                              if hasattr(args, "tol") else 1e-2,
                              walkway_spec=walkway_spec,
                              walkway_params=params,
-                             profiles=profiles_cfg)
+                             profiles=profiles_cfg,
+                             occupancy=occupancy,
+                             occupancy_seed=args.seed + i)
             problems = integrity_check(model, len(consist))
             if problems:
                 raise AssemblyError("; ".join(problems[:3]))
@@ -292,6 +348,14 @@ def main(argv=None) -> int:
                 "DistToStation": round(d.get("nearest_usable", float("nan")), 3),
                 "CountExitsAvailable": int(d.get("count_available", 0)),
                 "CountExitsAlongside": int(d.get("count_alongside", 0)),
+                "CountOccupants": len(model.occupants),
+                "CountOccPerWagonMean": round(statistics.mean(occupancy), 2),
+                "CountOccPerWagonMax": max(occupancy),
+                "CountOccPerWagonStd": round(
+                    statistics.pstdev(occupancy) if len(occupancy) > 1
+                    else 0.0, 2),
+                "LoadFactorRealised": round(
+                    sum(occupancy) / sum(capacities), 4),
                 "status": "ok",
                 "model": str(target),
             })

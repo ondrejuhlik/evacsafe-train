@@ -84,7 +84,7 @@ import random
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Sequence
 
 import yaml
 
@@ -361,6 +361,128 @@ def _remap_profile_row(body: str, maps: dict[str, dict[int, int]],
     return out
 
 
+#: Occupancy is expressed against the occupant count the module ships with,
+#: which is its seat capacity. Only removal is possible, so the factor is
+#: capped at 1.0.
+MAX_LOAD_FACTOR = 1.0
+
+
+def module_capacity(module: WagonModule) -> int:
+    """Occupants the module was authored with, i.e. its seat capacity."""
+    return len(module.model.occupants)
+
+
+def _protected_profiles(module: WagonModule,
+                        profiles: dict | None) -> set[int]:
+    """Local profile indices that thinning must not touch."""
+    names = set(non_evacuating_names(profiles))
+    out: set[int] = set()
+    for i, row in enumerate(module.model.lookup("[profiles]")):
+        m = re.search(r'"OccProfile\.NAME":"([^"]*)"', row)
+        if m and m.group(1) in names:
+            out.add(i)
+    return out
+
+
+def allocate_occupancy(capacities: Sequence[int], load_factor: float,
+                       rng: "random.Random", dispersion: float = 60.0,
+                       min_factor: float = 0.5) -> list[int]:
+    """Split load_factor * total capacity across wagons, exactly.
+
+    Dirichlet weights over the capacity shares, so the consist total is what
+    LoadFactor asked for while individual wagons differ -- which is what
+    CountOccPerWagonStd and CountOccPerWagonMax are there to describe.
+
+    Every wagon is held within [min_factor, 1.0] of its own capacity. That
+    bound and full coverage of the LoadFactor range cannot both give free
+    dispersion: at LoadFactor == min_factor every wagon must sit exactly on
+    the floor, and at 1.0 exactly on its capacity, so unevenness is largest
+    in the middle of the range and vanishes at both ends. Without the floor
+    a half-loaded consist produced wagons at 0 to 13 % of capacity, which is
+    not a half-loaded train.
+
+    Lower `dispersion` means more uneven wagons. The value is a modelling
+    choice, not a measurement.
+    TODO: podklad pro nerovnomernost obsazeni vagonu ve skutecnem provozu.
+    """
+    caps = list(capacities)
+    total_cap = sum(caps)
+    if total_cap == 0:
+        return [0] * len(caps)
+
+    lf = min(max(load_factor, 0.0), MAX_LOAD_FACTOR)
+    target = int(round(lf * total_cap))
+    floors = [int(math.ceil(min_factor * c)) for c in caps]
+    lo, hi = sum(floors), total_cap
+    if not lo <= target <= hi:
+        target = max(lo, min(target, hi))
+        logger.info("LoadFactor %.3f is outside what the floors allow; "
+                    "target clamped to %d of %d", load_factor, target,
+                    total_cap)
+
+    shares = [c / total_cap for c in caps]
+    weights = [rng.gammavariate(max(dispersion * s, 1e-6), 1.0)
+               for s in shares]
+    wsum = sum(weights) or 1.0
+    weights = [w / wsum for w in weights]
+
+    counts = [min(caps[i], max(floors[i], int(round(target * weights[i]))))
+              for i in range(len(caps))]
+    residual = target - sum(counts)
+    guard = 0
+    while residual != 0 and guard < 20000:
+        guard += 1
+        order = sorted(range(len(caps)), key=lambda i: rng.random())
+        moved = False
+        for i in order:
+            if residual > 0 and counts[i] < caps[i]:
+                counts[i] += 1
+                residual -= 1
+                moved = True
+            elif residual < 0 and counts[i] > floors[i]:
+                counts[i] -= 1
+                residual += 1
+                moved = True
+            if residual == 0:
+                break
+        if not moved:
+            break
+    if residual != 0:
+        raise AssemblyError(
+            f"could not place {residual} occupants within capacities {caps} "
+            f"and floors {floors} for LoadFactor {load_factor}"
+        )
+    return counts
+
+
+def thin_wagon(module: WagonModule, keep: int, rng: "random.Random",
+               profiles: dict | None = None) -> int:
+    """Reduce a module's occupants to `keep`, chosen at random.
+
+    Returns how many were removed. Protected profiles are kept whatever
+    `keep` says, so a request below their count cannot delete them; the
+    caller is told by the return value being smaller than expected.
+    """
+    occs = module.model.occupants
+    protected_idx = _protected_profiles(module, profiles)
+    protected = [o for o in occs
+                 if o.data.get("profile") in protected_idx]
+    movable = [o for o in occs if o.data.get("profile") not in protected_idx]
+
+    room = max(0, keep - len(protected))
+    if room >= len(movable):
+        return 0
+    order = sorted(range(len(movable)), key=lambda i: rng.random())
+    keep_set = set(order[:room])
+    kept_movable = [o for i, o in enumerate(movable) if i in keep_set]
+
+    # Original file order is preserved: ids are renumbered globally during
+    # the merge, but keeping the order stable keeps diffs readable.
+    keep_ids = {id(o) for o in kept_movable} | {id(o) for o in protected}
+    module.model.occupants = [o for o in occs if id(o) in keep_ids]
+    return len(occs) - len(module.model.occupants)
+
+
 def _merge_lookups(modules: Iterable[WagonModule]) -> tuple[
     dict[str, list[str]], dict[str, list[dict[int, int]]]
 ]:
@@ -506,7 +628,9 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
              token: str = "PRECHOD", tol: float = 1e-2,
              walkway_spec: dict | None = None,
              walkway_params: "WalkwayParams | None" = None,
-             profiles: dict | None = None) -> PathfinderModel:
+             profiles: dict | None = None,
+             occupancy: "Sequence[int] | None" = None,
+             occupancy_seed: int | None = None) -> PathfinderModel:
     """Compose a consist and return the merged model."""
     if not consist:
         raise AssemblyError("Empty consist.")
@@ -516,6 +640,20 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
             raise AssemblyError(f"Unknown wagon type {kind!r}.")
     modules = [load_module(kind, catalogue[kind], token, tol)
                for kind in consist]
+
+    if occupancy is not None:
+        if len(occupancy) != len(modules):
+            raise AssemblyError(
+                f"occupancy has {len(occupancy)} entries for "
+                f"{len(modules)} wagons"
+            )
+        rng = random.Random(occupancy_seed
+                            if occupancy_seed is not None else seed)
+        for mod, keep in zip(modules, occupancy):
+            cap = module_capacity(mod)
+            removed = thin_wagon(mod, keep, rng, profiles)
+            logger.info("occupancy %-10s %3d / %3d  (-%d)", mod.kind,
+                        cap - removed, cap, removed)
 
     walkway = load_walkway(walkway_spec) if walkway_spec else None
     all_modules = modules + ([walkway] if walkway else [])

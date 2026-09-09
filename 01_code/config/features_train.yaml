@@ -397,8 +397,20 @@ occupancy:
   - name: LoadFactor
     unit: "-"
     kind: scenario_param
-    range: [0.10, 1.60]
+    # PRVNI KAMPAN: [0.5, 1.0]. Nad 1,0 nelze jit, protoze obsazenost se
+    # realizuje ODEBIRANIM osob z modulu a ten obsahuje presne kapacitu
+    # sedadel - stojici cestujici by se museli do modelu pridat, coz je
+    # samostatna prace (umisteni v ulicce, jina rychlost, jina sirka).
+    # Puvodni rozsah [0.10, 1.60] zustava zaznamenany jako cilovy.
+    range: [0.5, 1.0]
+    range_target: [0.10, 1.60]
     source: "provozni obsazenost; > 1.0 = stojici cestujici"
+    note: >
+      Kazdy vagon je drzen v [0.5, 1.0] sve kapacity, viz
+      allocate_occupancy. Ten strop a plne pokryti rozsahu nemohou byt
+      oba volne: pri LoadFactor 0,5 musi byt vsechny vagony presne na
+      polovine, takze nerovnomernost je nejvetsi ve stredu rozsahu a na
+      obou koncich nulova."
   - name: CountOccPerWagonMean
     unit: "persons"
     kind: realized_stat
