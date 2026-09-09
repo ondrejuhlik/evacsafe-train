@@ -249,7 +249,16 @@ profiles:
       in an increase in the number of conflicts". Zapnuti SFPE by zde
       pocitalo kongesci dvakrat.
     squeeze_factor: 0.6       # default 0.7, Tab. 13 pozn. c
-    min_diameter: 0.5         # default 0.33 m, Tab. 13 pozn. c
+    # Tab. 13 pozn. c zada 0,5 m. MERENE na souprave s ulickou 53 cm:
+    # 0,50 m natrvalo zablokuje ulicku a uvizne 71 z 206 osob, zvyseni
+    # max_time nepomuze; 0,47 m a mene projde cele, RSET stabilne
+    # 713-715 s. Prah je kolem 0,89 nejuzsi apertury (0,50/0,53 = 0,943
+    # uvizne, 0,47/0,53 = 0,887 projde) a rozhoduje prostor na korekci
+    # JEDNE osoby, ne mijeni dvou - to by prah polozilo k polovine
+    # apertury. Snizeno o 3 cm, tedy na 94 % hodnoty z publikace, coz je
+    # u kruhu zastupujiciho "nelze se otocit bokem" v ramci jeho
+    # presnosti. Pro jinou geometrii plati podil, ne absolutni cislo.
+    min_diameter: 0.47
     squeeze_reason: >
       "body mass is flexible due to the possible change in a child's
       position" - telo neni stlacitelne jako u samotne osoby.
@@ -300,7 +309,7 @@ profiles:
       "As with Children and Seniors, the SFPE remained ON" - volna rychlost
       hustotu neobsahuje, takze ji krivka doplnit ma.
     squeeze_factor: 0.6       # default 0.7, Tab. 13 pozn. c
-    min_diameter: 0.5         # default 0.33 m, Tab. 13 pozn. c
+    min_diameter: 0.47        # viz odvozeni u carrying_toddler
     squeeze_reason: >
       "pedestrian width is greater only in the lateral direction for people
       with crutches" - sirka je dana jen v jednom smeru.

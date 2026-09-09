@@ -129,6 +129,33 @@ def no_reduction_indices(model: PathfinderModel) -> set[int]:
     return out
 
 
+#: A profile deadlocks when its reduced diameter leaves too little room to
+#: negotiate the narrowest aperture. MEASURED on the four-wagon consist with
+#: a 53 cm aisle: geomdiameter 0.50 m stranded 71 of 206 occupants for good,
+#: while 0.47 m and everything below cleared completely at a stable
+#: 713-715 s. So the cliff sits between 0.943 and 0.887 of the aperture, and
+#: the mechanism is one agent's steering clearance -- NOT two agents passing,
+#: which would have put the limit near half the aperture.
+DEADLOCK_RATIO = 0.90
+
+#: Slivers left in the exports: each ramp door carries a 0.1 mm edge beside
+#: its real 90 cm one. Harmless, but they must not be read as the aperture.
+MIN_REAL_APERTURE = 0.01
+
+
+def aperture_widths(model: PathfinderModel) -> list[tuple[float, str]]:
+    """(width, door name) for every aperture wide enough to be one."""
+    out = []
+    for e in model.edges:
+        if e.door_node is None:
+            continue
+        a, b = model.verts[e.v1], model.verts[e.v2]
+        w = math.hypot(a.x - b.x, a.y - b.y)
+        if w >= MIN_REAL_APERTURE:
+            out.append((w, model.nodes[e.door_node].name))
+    return sorted(out)
+
+
 def degenerate_triangles(model: PathfinderModel) -> list[tuple]:
     out = []
     for k, t in enumerate(model.navmesh):
@@ -220,6 +247,15 @@ def check_module(kind: str, path: Path, profiles_cfg: dict,
         notes.append("zadna mistnost neodpovida ulicce (dx>=%.0f, dy<=%.1f)"
                      % (AISLE_MIN_LENGTH, AISLE_MAX_WIDTH))
 
+    # --- narrowest aperture, against which the reduced diameters are read
+    apertures = aperture_widths(model)
+    narrowest = apertures[0][0] if apertures else None
+    if narrowest is not None:
+        notes.append(
+            f"nejuzsi apertura {narrowest * 100:.1f} cm ({apertures[0][1]}), "
+            f"takze geomdiameter nad {narrowest * DEADLOCK_RATIO * 100:.1f} cm "
+            f"hrozi zablokovanim")
+
     # --- profiles against the config
     dists = [parse_dist(r) for r in model.lookup("[distributions]")]
     shapes = [r for r in model.lookup("[occshapes]")]
@@ -279,6 +315,16 @@ def check_module(kind: str, path: Path, profiles_cfg: dict,
             elif gd:
                 notes.append(f"profil {pf_name}: geomdiameter "
                              f"{gd.group(1)} m (konfigurace neurcuje)")
+            if gd and narrowest is not None:
+                val = float(gd.group(1))
+                if val > narrowest * DEADLOCK_RATIO:
+                    problems.append(
+                        f"profil {pf_name}: geomdiameter {val * 100:.1f} cm je "
+                        f"{val / narrowest:.3f} nejuzsi apertury "
+                        f"({narrowest * 100:.1f} cm), tedy nad prahem "
+                        f"{DEADLOCK_RATIO:.2f}. Merene: pri tomto podilu "
+                        f"osoby v ulicce natrvalo uvaznou a zvyseni max_time "
+                        f"nepomuze")
 
         # speed-density: the reason this check exists
         want_sd = cfg.get("speed_density")
