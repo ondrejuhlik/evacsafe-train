@@ -100,7 +100,7 @@ PLAN_COLUMNS = [
     ("CountWagons", "{:>4}", "voz"),
     ("ConsistShort", "{:<30}", "skladba"),
     ("LoadFactor", "{:>6.3f}", "LF"),
-    ("CountOccupants", "{:>6}", "osob"),
+    ("CountOcc", "{:>6}", "osob"),
     ("CountOccPerWagonMax", "{:>5}", "max/v"),
     ("CountOccPerWagonStd", "{:>6.1f}", "std/v"),
     ("WidthWalkway", "{:>6.2f}", "lavka"),
@@ -159,8 +159,8 @@ def print_plan(rows: list[dict]) -> None:
     if wag:
         logger.info("  vagonu       min %d  median %d  max %d",
                     min(wag), sorted(wag)[len(wag) // 2], max(wag))
-    occ = [int(r["CountOccupants"]) for r in ok
-           if r.get("CountOccupants") not in (None, "")]
+    occ = [int(r["CountOcc"]) for r in ok
+           if r.get("CountOcc") not in (None, "")]
     if occ:
         logger.info("  osob         min %d  median %d  max %d  celkem %d",
                     min(occ), sorted(occ)[len(occ) // 2], max(occ), sum(occ))
@@ -485,7 +485,7 @@ def main(argv=None) -> int:
         if args.dry_run:
             rows.append({
                 **row,
-                "CountOccupants": sum(occupancy),
+                "CountOcc": sum(occupancy),
                 "CountOccPerWagonMean": round(
                     statistics.mean(occupancy), 2),
                 "CountOccPerWagonMax": max(occupancy),
@@ -547,7 +547,7 @@ def main(argv=None) -> int:
                 "DistToStation": round(d.get("nearest_usable", float("nan")), 3),
                 "CountExitsAvailable": int(d.get("count_available", 0)),
                 "CountExitsAlongside": int(d.get("count_alongside", 0)),
-                "CountOccupants": len(model.occupants),
+                "CountOcc": len(model.occupants),
                 "CountOccPerWagonMean": round(statistics.mean(occupancy), 2),
                 "CountOccPerWagonMax": max(occupancy),
                 "CountOccPerWagonStd": round(

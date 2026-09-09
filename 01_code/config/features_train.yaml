@@ -422,6 +422,15 @@ occupancy:
       oba volne: pri LoadFactor 0,5 musi byt vsechny vagony presne na
       polovine, takze nerovnomernost je nejvetsi ve stredu rozsahu a na
       obou koncich nulova."
+  - name: LoadFactorRealised
+    unit: "-"
+    kind: realized_stat
+    formula: "CountOcc / CountSeatsTotal"
+    # Nasamplovany LoadFactor je CIL, tohle je co z nej vyslo po
+    # celociselnem rozdeleni osob mezi vagony - allocate_occupancy musi
+    # dat presny soucet, takze se cil zaokrouhli. Pri treninku pouzivat
+    # tuto, ne LoadFactor: popisuje soupravu, ktera skutecne bezela.
+    note: "Zapisuje 01_Simulace.py do scenarios.csv."
   - name: CountOccPerWagonMean
     unit: "persons"
     kind: realized_stat
