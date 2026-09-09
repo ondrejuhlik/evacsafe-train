@@ -49,9 +49,17 @@ run:
 # ------------------------------------------------------------
 exits:
   # S jakou pravdepodobnosti je jeden z dvou exitu nedostupny. Ktery,
-  # se rozhoduje 50/50. Zablokovany exit je nejsilnejsi jednotlivy vstup,
-  # jaky jsme merili: 389,4 -> 974,8 s, tedy +150 %.
-  p_one_blocked: 0.3
+  # se rozhoduje 50/50.
+  #
+  # 0,5 znamena, ze oba exity jsou dostupne v 50 % scenaru a v druhe
+  # polovine je jeden zablokovany - rozhodnuti uzivatele, aby oba rezimy
+  # byly zastoupene stejne.
+  #
+  # Zablokovany exit je nejsilnejsi jednotlivy vstup, jaky jsme merili:
+  # 389,4 -> 974,8 s, tedy +150 %. Pri rovnomernem zastoupeni ma tedy
+  # dataset tuto zavislost pokrytou nejlepe, jak jde - u binarniho vstupu
+  # je 50/50 maximum informace na scenar.
+  p_one_blocked: 0.5
 
 # ------------------------------------------------------------
 # Obsazenost
