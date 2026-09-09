@@ -451,6 +451,26 @@ def check_module(kind: str, path: Path, profiles_cfg: dict,
                 f"behavior {i} ({name!r}) nema premovement wait - osoba "
                 f"vyrazi v t=0, zatimco ostatni cekaji podle distribuce")
 
+    # --- colours: one per profile, so profiles are told apart in the viewer
+    # Reported as a note, not a defect: the assembler forces them from the
+    # config, so a module differing here only affects the standalone view.
+    for row in model.lookup("[profiles]"):
+        m = re.search(r'"OccProfile\.NAME":"([^"]*)"', row)
+        if not m:
+            continue
+        spec = next((sp for sp in profiles_cfg.values()
+                     if sp.get("pathfinder_name") == m.group(1)), None)
+        want = (spec or {}).get("color")
+        if not want:
+            continue
+        got = re.search(r'"OccProfile\.COLOR":\[([^]]*)\]', row)
+        vals = [float(x) for x in got.group(1).split(",")] if got else None
+        if vals is None or any(not close(a, b)
+                               for a, b in zip(vals, want)):
+            notes.append(
+                f"profil {m.group(1)}: barva {vals} v modulu neodpovida "
+                f"konfiguraci {want}; assembler ji pri skladani prepise")
+
     n_override = sum(1 for o in model.occupants
                      if "OccProfile.MAXVEL" in o.data)
     if n_override:

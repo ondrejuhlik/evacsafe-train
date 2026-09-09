@@ -71,6 +71,9 @@ profiles:
   children:
     pathfinder_name: "Child"
     pathfinder_behavior: "Child"
+    # zelena - jednotna barva profilu pro odliseni v prohlizeci.
+    # GUI ekvivalent 0-255: 26, 178, 51
+    color: [0.1, 0.7, 0.2, 1.0]
     speed:
       distribution: truncated_normal
       mean: 1.32
@@ -120,6 +123,9 @@ profiles:
   adults:
     pathfinder_name: "Adult"
     pathfinder_behavior: "Adult"
+    # modra - jednotna barva profilu pro odliseni v prohlizeci.
+    # GUI ekvivalent 0-255: 0, 89, 230
+    color: [0.0, 0.35, 0.9, 1.0]
     speed:
       distribution: truncated_normal
       mean: 0.95
@@ -200,6 +206,9 @@ profiles:
   seniors:
     pathfinder_name: "Senior"
     pathfinder_behavior: "Senior"
+    # cervena - jednotna barva profilu pro odliseni v prohlizeci.
+    # GUI ekvivalent 0-255: 217, 26, 26
+    color: [0.85, 0.1, 0.1, 1.0]
     speed:
       distribution: truncated_normal
       mean: 0.70
@@ -272,6 +281,9 @@ profiles:
   carrying_toddler:
     pathfinder_name: "Carrying a toddler"
     pathfinder_behavior: "Carrying_child"
+    # ruzova - jednotna barva profilu pro odliseni v prohlizeci.
+    # GUI ekvivalent 0-255: 242, 115, 191
+    color: [0.95, 0.45, 0.75, 1.0]
     speed:
       distribution: constant
       value: 0.94
@@ -324,6 +336,9 @@ profiles:
   with_disabilities:
     pathfinder_name: "With disabilities"
     pathfinder_behavior: "Crunches"
+    # zluta - jednotna barva profilu pro odliseni v prohlizeci.
+    # GUI ekvivalent 0-255: 242, 204, 13
+    color: [0.95, 0.8, 0.05, 1.0]
     speed:
       distribution: truncated_normal
       mean: 0.94

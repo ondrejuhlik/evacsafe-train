@@ -89,7 +89,8 @@ from typing import Iterable
 import yaml
 
 from logging_setup import base_parser, log_run_header, setup_logging
-from pathfinder_model import Door, Edge, Node, PathfinderModel, Tri, Vert
+from pathfinder_model import (Door, Edge, Node, PathfinderModel, Tri,
+                              Vert, _num)
 
 logger = logging.getLogger(__name__)
 
@@ -755,6 +756,7 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
     _rebuild_behaviour(out, modules[0],
                        lookup_maps["[distributions]"][0])
     _pair_behaviours_to_profiles(out, profiles)
+    _apply_profile_colors(out, profiles)
     out.parked_occupants = _park_wheelchair_occupants(out, profiles)
     _rebuild_param(out, name)
     _rebuild_hierarchy(out, modules[0])
@@ -2098,6 +2100,65 @@ def _pair_behaviours_to_profiles(out: PathfinderModel,
             f"config asks for {spec_bh!r}, absent from [behaviors]"
             if spec_bh else "no pathfinder_behavior in occupant_profiles.yaml")
     return counts
+
+
+def _apply_profile_colors(out: PathfinderModel,
+                          profiles: dict | None) -> dict[str, str]:
+    """Force one colour per profile, on the profile AND its behaviour.
+
+    Colour is the only way to tell profiles apart in the viewer, and the
+    modules arrived with a different palette per behaviour -- which is also
+    what kept four copies of every behaviour alive through the merge until
+    the dedup learned to ignore it. Setting it here means a GUI re-export
+    cannot quietly change it back.
+
+    Applies to [profiles] via OccProfile.COLOR and to [behaviors] via
+    "color", matched by name through pathfinder_name and
+    pathfinder_behavior.
+    """
+    by_profile: dict[str, list] = {}
+    by_behaviour: dict[str, list] = {}
+    for spec in (profiles or {}).values():
+        rgba = spec.get("color")
+        if not rgba:
+            continue
+        if spec.get("pathfinder_name"):
+            by_profile[spec["pathfinder_name"]] = rgba
+        if spec.get("pathfinder_behavior"):
+            by_behaviour[spec["pathfinder_behavior"]] = rgba
+
+    def paint(section: str, key: str, wanted: dict[str, list],
+              name_pat: str) -> int:
+        rows = [r for r in out.lookup(section) if r.strip()]
+        n = 0
+        for i, row in enumerate(rows):
+            m = re.search(name_pat, row)
+            if not m or m.group(1) not in wanted:
+                continue
+            rgba = wanted[m.group(1)]
+            lit = "[" + ",".join(_num(v) for v in rgba) + "]"
+            if f'"{key}":' in row:
+                row = re.sub(rf'"{re.escape(key)}":\[[^]]*\]',
+                             f'"{key}":{lit}', row)
+            else:
+                row = row.rstrip()
+                assert row.endswith("}")
+                row = f'{row[:-1]},"{key}":{lit}}}'
+            rows[i] = row
+            n += 1
+        out.raw[section] = [f"{i}: {r}" for i, r in enumerate(rows)]
+        return n
+
+    n_p = paint("[profiles]", "OccProfile.COLOR", by_profile,
+                r'"OccProfile\.NAME":"([^"]*)"')
+    n_b = paint("[behaviors]", "color", by_behaviour, r'"name":"([^"]*)"')
+    logger.info("colours applied: %d profile(s), %d behaviour(s)", n_p, n_b)
+    missing = [spec.get("pathfinder_name") for spec in (profiles or {}).values()
+               if not spec.get("color") and spec.get("pathfinder_name")]
+    if missing:
+        logger.info("no colour in config for %s; keeping what the module had",
+                    ", ".join(sorted(m for m in missing if m)))
+    return {k: str(v) for k, v in by_profile.items()}
 
 
 def _rebuild_param(out: PathfinderModel, name: str) -> None:
