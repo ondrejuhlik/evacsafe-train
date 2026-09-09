@@ -167,6 +167,9 @@ def build_parser():
                         default=Path(__file__).resolve().parent
                         / "config" / "train_modules.yaml",
                         help="Wagon module catalogue.")
+    parser.add_argument("--profiles", type=Path, default=None,
+                        help="occupant_profiles.yaml; default je soubor "
+                             "vedle --modules")
     parser.add_argument("--walkway", default="lavka",
                         help="Walkway module from the catalogue.")
     parser.add_argument("--out-dir", type=Path, default=None,
@@ -192,6 +195,16 @@ def main(argv=None) -> int:
     catalogue = cfg["modules"]
     token = cfg.get("interface_token", "PRECHOD")
     walkway_spec = (cfg.get("walkway") or {}).get(args.walkway)
+
+    # Profile definitions travel with the model: the pairing, the wheelchair
+    # parking and the colour palette are all driven from here.
+    profiles_path = args.profiles or (
+        args.modules.parent / "occupant_profiles.yaml")
+    with profiles_path.open(encoding="utf-8") as fh:
+        profiles_cfg = yaml.safe_load(fh)["profiles"]
+    logger.info("profily: %s (%s)", ", ".join(
+        spec.get("pathfinder_name", k) for k, spec in profiles_cfg.items()),
+        profiles_path.name)
     if walkway_spec is None:
         logger.error("Unknown walkway %r. Available: %s", args.walkway,
                      sorted((cfg.get("walkway") or {})))
@@ -251,11 +264,19 @@ def main(argv=None) -> int:
 
         target = out_dir / f"{scenario}" / f"{scenario}.txt"
         try:
+            # `profiles` is not optional in practice. Without it assemble
+            # skips the profile-to-behaviour pairing, and the modules are
+            # exported with that pairing scrambled: measured 151 of 206
+            # occupants carrying another profile's behaviour, so adults
+            # descended with a senior's 3.65 s delay. It also skips the
+            # colour palette, leaving profiles indistinguishable in the
+            # viewer.
             model = assemble(consist, catalogue, name=str(scenario),
                              seed=args.seed, token=token, tol=args.tol
                              if hasattr(args, "tol") else 1e-2,
                              walkway_spec=walkway_spec,
-                             walkway_params=params)
+                             walkway_params=params,
+                             profiles=profiles_cfg)
             problems = integrity_check(model, len(consist))
             if problems:
                 raise AssemblyError("; ".join(problems[:3]))
