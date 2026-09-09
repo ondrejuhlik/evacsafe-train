@@ -106,14 +106,21 @@ def discover_runs(out_dir: Path) -> list[Path]:
 
 
 def _execute(model: Path, exe: str, mainclass: str, timeout: int,
-             heap: str) -> RunResult:
+             heap: str | None = None) -> RunResult:
     """Run one model in its own directory. Used by the worker processes.
 
-    The heap cap is not optional under parallelism. PathfinderConsole sizes
-    its JVM from total RAM -- here it asks for -Xmx32316m, i.e. 32 GB -- so
-    six workers reserve 194 GB, the JVM fails to start, and the only symptom
-    is a ClassLoader stack trace with no simulation output. The launcher
-    forwards -J prefixed arguments to the JVM.
+    No heap cap by default. PathfinderConsole sizes its own JVM from total
+    RAM -- here -Xmx32316m, i.e. 32 GB per instance -- and MEASURED, five
+    such runs in parallel all succeed with bit-identical results and the
+    same wall time as capped ones (56 s against 55 s). -Xmx is a ceiling on
+    address space, not memory the JVM commits, so N x 32 GB against 63 GB
+    of RAM is not the contradiction it looks like.
+
+    Capping is therefore opt-in through --heap, for a machine where many
+    parallel JVMs really do grow into physical RAM. It is not a safe
+    default: too low a cap turns a large consist that works today into an
+    OutOfMemoryError. The launcher forwards -J prefixed arguments to the
+    JVM, which is what makes the option possible at all.
     """
     scenario = model.parent.parent.parent.name
     run = model.parent.name
@@ -122,8 +129,8 @@ def _execute(model: Path, exe: str, mainclass: str, timeout: int,
     t0 = time.perf_counter()
     try:
         proc = subprocess.run(
-            [exe, f"-J-Xmx{heap}", f"-W-MainClass={mainclass}",
-             model.name],
+            [exe, *([f"-J-Xmx{heap}"] if heap else []),
+             f"-W-MainClass={mainclass}", model.name],
             cwd=model.parent, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return RunResult(scenario, run, "timeout",
@@ -154,7 +161,7 @@ def _execute(model: Path, exe: str, mainclass: str, timeout: int,
 
 def run_campaign(out_dir: Path, exe: str, mainclass: str, jobs: int,
                  timeout: int, force: bool = False,
-                 heap: str = "4g") -> list[RunResult]:
+                 heap: str | None = None) -> list[RunResult]:
     """Execute every pending run and write the run manifest.
 
     Already-finished runs are reported rather than skipped silently, so a
@@ -252,8 +259,14 @@ def _report_scenarios(ok: list[RunResult]) -> None:
                     100 * sd / len(vals) ** 0.5 / mean)
 
 
-def _warn_if_memory_tight(jobs: int, heap: str) -> None:
-    """Say so before the campaign starts, not after every run has failed."""
+def _log_memory(jobs: int, heap: str) -> None:
+    """Report an explicit --heap against RAM, before the campaign starts.
+
+    Only called when the user asked for a cap. jobs x heap exceeding RAM is
+    not by itself a failure: -Xmx is a ceiling, and the JVM commits lazily.
+    The danger of a cap runs the other way -- too low and a large consist
+    dies on OutOfMemoryError where the launcher's own 32 GB ceiling copes.
+    """
     m = re.fullmatch(r"(\d+)([gGmM])", heap.strip())
     if not m:
         logger.warning("halda %r neni ve tvaru 4g nebo 4096m; predavam "
@@ -281,14 +294,14 @@ def _warn_if_memory_tight(jobs: int, heap: str) -> None:
     except Exception:
         return
     want = per_gb * jobs
-    if want > 0.8 * total_gb:
+    logger.info("  halda omezena na %s na beh: %d x %s = %.0f GB proti "
+                "%.0f GB RAM (-Xmx je strop, ne rezervace)",
+                heap, jobs, heap, want, total_gb)
+    if per_gb < 2:
         logger.warning(
-            "%d behu po %s je %.0f GB proti %.0f GB RAM; snizte --jobs nebo "
-            "--heap, jinak JVM nenastartuje a behy spadnou na ClassLoader "
-            "bez vystupu", jobs, heap, want, total_gb)
-    else:
-        logger.info("  pamet: %d x %s = %.0f GB z %.0f GB RAM",
-                    jobs, heap, want, total_gb)
+            "halda %s na beh je nizka; velka souprava muze spadnout na "
+            "OutOfMemoryError, ktery by pri vychozim strope launcheru "
+            "nenastal", heap)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -301,10 +314,12 @@ def build_parser() -> argparse.ArgumentParser:
                         help="limit na jeden beh v sekundach")
     parser.add_argument("--force", action="store_true",
                         help="prepocitat i behy, ktere uz maji vysledek")
-    parser.add_argument("--heap", default="4g",
-                        help="limit haldy JVM na beh (-J-Xmx); bez nej si "
-                             "kazdy solver vezme -Xmx podle celkove RAM a "
-                             "paralelni behy nenastartuji")
+    parser.add_argument("--heap", default=None,
+                        help="nepovinny limit haldy JVM na beh (-J-Xmx, "
+                             "napr. 4g). Bez nej si kazdy solver vezme "
+                             "-Xmx podle celkove RAM, coz paralelnim behum "
+                             "nevadi -- overeno 5 soucasne. Pouzijte jen "
+                             "kdyz je stroj pod tlakem na pamet")
     return parser
 
 
@@ -324,9 +339,11 @@ def main(argv: list[str] | None = None) -> int:
 
     out_dir = args.out_dir or (Path(paths["data"]["raw"]) / "scenarios")
     jobs = args.jobs or max(1, (os.cpu_count() or 2) // 2)
-    logger.info("solver %s, paralelne %d behu, halda %s, limit %d s "
-                "na beh", Path(exe).name, jobs, args.heap, args.timeout)
-    _warn_if_memory_tight(jobs, args.heap)
+    logger.info("solver %s, paralelne %d behu, halda %s, limit %d s na beh",
+                Path(exe).name, jobs, args.heap or "vychozi launcheru",
+                args.timeout)
+    if args.heap:
+        _log_memory(jobs, args.heap)
 
     try:
         results = run_campaign(out_dir, exe, mainclass, jobs, args.timeout,
