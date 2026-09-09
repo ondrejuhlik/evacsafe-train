@@ -379,3 +379,65 @@ konstanty v něm jsou z Najmanové, ne odhad.
 Vedlejší zisk: Tabulka 13 dává i **rychlosti chůze po profilech**, což je
 podklad pro dosud nevzorkované behaviorální vstupy (`WSmean` a spol.) —
 viz `features.md`, sekce 10.
+
+---
+
+## 6. Validace proti Tabulce 5: dosahujeme měřených intenzit?
+
+Tabulka 5 publikace udává **průměrný průtok hlavním východem**. Pro naše
+dveře 900 mm a seskok na volnou trať:
+
+| šířka | HOM | **HET** |
+|---|---|---|
+| 900 mm | 0,95 os./s | **0,69 os./s** |
+
+Naše populace je smíšená, takže **HET je ta kotva**. Náš výškový rozdíl je
+navíc 1000 mm proti měřeným 750 mm, takže bychom měli být spíš mírně níž.
+
+### Průměr za běh srovnávat nelze
+
+Publikace měřila **jedny nasycené dveře** — 46 osob z jednoho vozu šlo
+všech jedním hlavním východem, takže východ byl hrdlem po celou dobu. U nás
+se 206 osob dělí na 6 nástupních dveří a většina se nikdy nenasytí; dveře
+vozu oospo prošlo 9 osob a nasycení nedosáhnou ani teoreticky. Průměr za
+běh proto vychází 0,05–0,30 os./s a **neměří kapacitu dveří, ale přítok
+z uličky**.
+
+Srovnatelná je **nejvyšší udržená intenzita** na nejzatíženějších dveřích,
+v okně 20 s.
+
+### Měřeno, souprava čelo+standard+gastro+oospo, 206 osob
+
+| zdržení při seskoku | ø peak 20 s | **nejlepší dveře** | / HET | RSET |
+|---|---|---|---|---|
+| **3,00 s** *(současné nastavení)* | 0,35 | **0,45 os./s** | **0,65** | 702,0 s |
+| 1,32 s *(extrapolace na 1000 mm, sekce 3b)* | 0,39 | 0,55 | 0,80 | 696,6 s |
+| 0,67 s *(vážený průměr, měřeno při 750 mm)* | 0,44 | 0,65 | 0,94 | 696,9 s |
+| 0,00 s *(horní mez)* | 0,51 | **0,70** | 1,01 | 685,8 s |
+
+**Kapacita dveří v modelu publikaci odpovídá.** Bez zdržení dávají
+nejzatíženější dveře 0,70 os./s proti HET 0,69, tedy shodu. Se zdržením
+0,67 s, které publikace sama naměřila, vychází 0,65, tedy rozdíl 6 %.
+
+**Se současnými 3 s jsme 35 % pod publikací.** To je ta nejsilnější
+námitka proti té hodnotě, jakou zatím máme — sekce 2 ji odvozovala z Tab. 11
+jako přestřelení 4,5×, tady se to projeví přímo na měřitelné intenzitě.
+
+### Serializace přes VYSTUP neplatí
+
+Očekával jsem, že zdržení jako `wait` uvnitř místnosti VYSTUP (0,15 × 0,90 m,
+tedy na jednu osobu) tok serializuje na 1/zdržení, tedy 0,33 os./s při 3 s.
+Měření to **vyvrací**: nejlepší dveře dávají při 3 s 0,45 os./s, tedy nad
+tím stropem, takže VYSTUP pustí víc než jednu osobu zároveň. Vztah je
+monotónní, ale ne 1/t.
+
+### Pozor: na RSET to skoro nepůsobí
+
+Změna zdržení z 3,00 na 0,67 s posune RSET o **0,7 %** (702,0 → 696,9 s), a
+i úplné odstranění jen o 2,3 %. V tomto scénáři RSET dominuje **chůze
+k exitům** na vzdálenost přes 190 m, ne vyprazdňování vlaku. Zdržení je
+tedy otázka věrnosti **v místě dveří**, ne hlavní páka na RSET — což ale
+platí jen dokud jsou exity daleko. Ve scénáři s blízkými exity, kde
+rozhoduje vyprázdnění soupravy, se poměr obrátí a ta 35% chyba v intenzitě
+se do RSET propíše.
+
