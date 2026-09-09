@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import csv
 import logging
+import re
 import statistics
 import random
 from pathlib import Path
@@ -89,6 +90,16 @@ def module_capacity_of(catalogue: dict, kind: str, cache: dict) -> int:
     return cache[kind]
 
 SCRIPT = "01_Simulace.py"
+
+#: max_time written into every scenario, overriding the 3600 s the modules
+#: ship with. See the module docstring of raise_maxtime for the measurements
+#: behind the value: worst sampled corner 2797 s, so 10000 s leaves 3.6x.
+#: Censoring is what makes a surrogate UNDERPREDICT at high density, and it
+#: cannot be fixed by sampling more of the same truncated runs.
+SCENARIO_MAX_TIME = 10000.0
+
+#: The single max_time line in [param].
+MAX_TIME_RE = re.compile(r"(?m)^(max_time\s+)\S+$")
 
 #: Occupancy: LoadFactor is drawn per scenario and allocate_occupancy
 #: spreads it over the wagons. Every wagon stays within
@@ -348,6 +359,17 @@ def main(argv=None) -> int:
             if problems:
                 raise AssemblyError("; ".join(problems[:3]))
             model.to_file(target)
+            # The modules ship max_time 3600 s and the worst sampled corner
+            # comes within 1.29x of it. A censored RSET looks like a valid
+            # number, and it would land on exactly the high-density rows.
+            txt = target.read_text(encoding="utf-8")
+            txt, n_mt = re.subn(MAX_TIME_RE,
+                                lambda m: f"{m.group(1)}{SCENARIO_MAX_TIME}",
+                                txt)
+            if n_mt != 1:
+                raise AssemblyError(
+                    f"expected one max_time line in [param], found {n_mt}")
+            target.write_text(txt, encoding="utf-8", newline=chr(10))
             (target.parent / f"{scenario}_views.json").write_text(
                 "[]", encoding="utf-8"
             )
