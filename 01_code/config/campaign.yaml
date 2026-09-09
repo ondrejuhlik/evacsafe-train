@@ -31,20 +31,40 @@ run:
   max_wagons: 16
 
   # Kolik Monte Carlo behu na scenar. Publikace jich delala 30 (sekce 4.2)
-  # a konvergencni studie tam ukazala, ze 30 staci na dostatecne presny
-  # prumer celkoveho evakuacniho casu.
-  #
-  # MERENO na nasi geometrii: rozptyl RSET pres behy je sd 41,1 s na
-  # stredu 447,3 s, tedy 9,2 %. Pri 30 bezich je standardni chyba
-  # prumeru 9,2/sqrt(30) = 1,7 %, coz je to, co ta konvergencni studie
-  # tvrdi.
+  # a rseed kazdeho agenta menila priamo ve vstupnim souboru pred kazdym
+  # behem.
   #
   # Kazdy beh dostane nova unikatni rseed a orientSeed pro kazdou osobu
-  # a odebrany OccProfile.MAXVEL, aby se rychlost pretahla z distribuce
-  # profilu. MERENO, ze ani jedna zmena samostatne nefunguje: novy rseed
-  # sam dal rychlosti SHODNE se zakladem (128 unikatnich, RSET
-  # 480,5 -> 479,0), odebrany MAXVEL sam take (RSET 480,5), teprve obojí
-  # dohromady dalo 162 unikatnich rychlosti a RSET 436-497 s.
+  # a odebrany OccProfile.MAXVEL. MERENE, co ktera zmena dela:
+  #
+  #   rseed sam            doba pred pohybem a reseni konfliktu. Doba pred
+  #                        pohybem se tahne z [distributions] (logNorm
+  #                        5-120 s) az za behu, takze rseed ji meni: 161
+  #                        ze 163 casu odchodu se zmeni, stredni zmena
+  #                        77-88 s, prvni odchod 83,7 -> 52,6 s.
+  #                        Rychlost NEmeni - MAXVEL je v radku osoby
+  #                        zmaterializovany a profil prebiji.
+  #   MAXVEL odebrany sam  nic. Pathfinder ho z tehoz rseed
+  #                        zreprodukuje, takze zapsana hodnota je jen kes
+  #                        toho tahu (RSET 480,5 v obou pripadech).
+  #   obojí                pridava rychlost: 162 unikatnich rychlosti ze
+  #                        163 osob misto 128.
+  #
+  # Rozptyl pres 6 behu tehoz scenare:
+  #   jen rseed        RSET sd  7,5 s (1,6 %),  stredni cas 4,5 %
+  #   rseed + MAXVEL   RSET sd 22,0 s (5,4 %),  stredni cas 6,6 %
+  #
+  # RSET je na rseed mene citlivy nez stredni cas, protoze je to MAXIMUM
+  # pres osoby a to drzi chuze k exitu, ne to, kdo vyrazil prvni.
+  #
+  # Odhad rozptylu z 6 behu je sam nejisty (druhy vzorek dal 9,2 %),
+  # takze 5,4 a 9,2 % jsou dva odhady teze veliciny. Pri 30 bezich je
+  # standardni chyba prumeru radove 1-2 %.
+  #
+  # Bez odebrani MAXVEL by KAZDY scenar kampane zdedil jeden konkretni
+  # tah rychlosti cele populace - ten z exportu modulu. Ten ma stredni
+  # rychlost 0,989 m/s proti 0,999-1,036 u novych tahu, tedy je to pomaly
+  # vzorek a jeho bias by prosel celym datasetem.
   runs_per_scenario: 30
 
   # max_time zapsany do kazdeho scenare, prepisuje 3600 s z modulu.

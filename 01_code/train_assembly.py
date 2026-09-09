@@ -385,8 +385,17 @@ def write_run_variants(model_path: Path, n_runs: int, seed: int,
 
     Each variant gets a fresh unique rseed and orientSeed for every
     occupant, and has the materialised MAXVEL removed so the profile's
-    speed distribution is drawn again. Both are needed: see this module's
-    measurements -- either alone reproduces the baseline exactly.
+    speed distribution is drawn again.
+
+    The two edits do different work, measured. rseed alone already varies
+    the pre-movement time, which is drawn from [distributions] at run time,
+    and conflict resolution: 161 of 163 exit times move, by 77-88 s on
+    average. It does NOT vary speed, because MAXVEL is written per occupant
+    and overrides the profile. Removing MAXVEL alone changes nothing at all,
+    since Pathfinder redraws the same value from the same rseed. Together
+    they give 162 distinct speeds instead of 128, and roughly triple the
+    RSET spread: sd 1.6 % for rseed alone against 5.4 % for both, over six
+    runs of one scenario.
 
     Returns the paths written, one directory per run so the solver's output
     files do not collide.
