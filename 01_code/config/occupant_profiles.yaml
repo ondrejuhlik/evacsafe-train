@@ -109,6 +109,11 @@ profiles:
     speed_density: sfpe        # volna rychlost -> SFPE krivka plati
     jump_delay_before: 2.5
     jump_delay_after: 0.5
+    # 2,5 + 0,5 = 3,00 s pri 750 mm; +0,65 s na 1000 mm (sklon 2,6 s/m, sekce 3b
+    # v exit_delay.md). Toto je hodnota pro `wait` v mistnosti
+    # VYSTUP, ktera zastupuje celou dobu seskoku - v publikaci je
+    # rozdelena na pred a po, u nas je na jednom miste.
+    jump_delay_total_1000mm: 3.65
 
   # ----------------------------------------------------------
   adults:
@@ -153,6 +158,11 @@ profiles:
     speed_density: constant    # rychlost uz hustotu obsahuje
     jump_delay_before: 0.0
     jump_delay_after: 0.0
+    # 0 + 0 = 0,00 s pri 750 mm - dospeli seskocili bez zdrzeni; +0,65 s na 1000 mm (sklon 2,6 s/m, sekce 3b
+    # v exit_delay.md). Toto je hodnota pro `wait` v mistnosti
+    # VYSTUP, ktera zastupuje celou dobu seskoku - v publikaci je
+    # rozdelena na pred a po, u nas je na jednom miste.
+    jump_delay_total_1000mm: 0.65
     note: >
       U dospelych bez omezeni nebylo pri seskoku 750 mm pozorovano zadne
       zpozdeni - vetsina udelala jeden velky krok a seskocila (strategie
@@ -202,6 +212,11 @@ profiles:
     speed_density: sfpe        # volna rychlost -> SFPE krivka plati
     jump_delay_before: 2.0
     jump_delay_after: 1.0
+    # 2,0 + 1,0 = 3,00 s pri 750 mm; +0,65 s na 1000 mm (sklon 2,6 s/m, sekce 3b
+    # v exit_delay.md). Toto je hodnota pro `wait` v mistnosti
+    # VYSTUP, ktera zastupuje celou dobu seskoku - v publikaci je
+    # rozdelena na pred a po, u nas je na jednom miste.
+    jump_delay_total_1000mm: 3.65
 
   # ----------------------------------------------------------
   # Vozickari. NEEVAKUUJI - viz blok VOZICKARI nize. Zapsani jako profil,
@@ -265,7 +280,9 @@ profiles:
     jump_delay_before: 1.5
     jump_delay_after: 0.5
     jump_delay_height: 0.750  # vyska, pri ktere byla zpozdeni MERENA
-    jump_delay_total_1000mm: 2.7
+    # 2,00 + 0,65 = 2,65 s. Drive zde bylo 2,70 ze zaokrouhlene tabulky
+    # v sekci 3b; srovnano na stejne odvozeni jako ostatni profily.
+    jump_delay_total_1000mm: 2.65
     jump_delay_note: >
       1,5 / 0,5 s plati pro 750 mm (Tab. 11). Nas model ma 1000 mm, kde
       z extrapolace sklonem 2,6 s/m vychazi celkem 2,7 s. Viz
