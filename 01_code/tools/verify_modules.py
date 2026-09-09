@@ -283,26 +283,30 @@ def check_module(kind: str, path: Path, profiles_cfg: dict,
         # speed-density: the reason this check exists
         want_sd = cfg.get("speed_density")
         fu = fields.get("OccProfile.FUNDAMENTAL")
+        # MEASURED: an absent key already means the SFPE curve. Setting it
+        # explicitly on Child and Senior gave a bit-identical run, so
+        # Pathfinder writes it only when it differs from that default.
+        # Absence therefore SATISFIES sfpe and VIOLATES constant.
         if want_sd == "sfpe":
             if fu is None:
-                problems.append(
-                    f"profil {pf_name}: FUNDAMENTAL nenastaven, ale "
-                    f"konfigurace zada SFPE. Rychlost je VOLNA rychlost z "
-                    f"literatury, takze bez krivky nezpomali v tlacenici"
-                    + (f" (SFPE je funkce {sfpe})" if sfpe is not None
-                       else " (SFPE krivka v modelu chybi)")
-                )
+                notes.append(
+                    f"profil {pf_name}: FUNDAMENTAL nenastaven, coz je "
+                    f"default a ten je SFPE - konfiguraci odpovida")
             elif sfpe is not None and int(fu) != sfpe:
                 problems.append(
-                    f"profil {pf_name}: FUNDAMENTAL={fu}, ale SFPE krivka "
-                    f"je funkce {sfpe}")
+                    f"profil {pf_name}: FUNDAMENTAL={fu}, ale konfigurace "
+                    f"zada SFPE, coz je funkce {sfpe}"
+                    + (" (nastaveno na funkci bez redukce)"
+                       if int(fu) in no_red else ""))
         elif want_sd == "constant":
             if fu is None:
-                notes.append(
-                    f"profil {pf_name}: FUNDAMENTAL nenastaven; default je "
-                    f"bez redukce, coz konfiguraci odpovida, ale explicitni "
-                    f"odkaz na jednu z funkci {sorted(no_red)} je "
-                    f"jednoznacnejsi")
+                problems.append(
+                    f"profil {pf_name}: FUNDAMENTAL nenastaven, takze plati "
+                    f"default SFPE, ale konfigurace zada ZADNOU redukci. "
+                    f"Rychlost je merena v ulicce a hustotu uz obsahuje, "
+                    f"takze SFPE by ji pocitala dvakrat"
+                    + (f" (nastav funkci {sorted(no_red)})" if no_red
+                       else ""))
             elif no_red and int(fu) not in no_red:
                 problems.append(
                     f"profil {pf_name}: FUNDAMENTAL={fu}, ale konfigurace "

@@ -435,22 +435,27 @@ def validate(model_path: Path, workdir: Path, timeout: int,
         # is critical: a truncated run yields a CENSORED RSET, which looks
         # like a valid number and would quietly poison the dataset.
         #
-        # Parked occupants do NOT blunt this test, measured: the solver ends
-        # once no occupant can make further progress, and an occupant whose
-        # behaviour has run out does not keep it alive. A 3-wagon consist with
-        # 2 parked occupants ended at 424.7 s under max_time of both 900 and
-        # 3600 s, at identical wall clock. So reaching max_time still means
-        # truncation, and only the count needs the parked ones discounted.
+        # Reaching max_time alone does NOT distinguish the two, because
+        # parked occupants keep the clock running whatever else happens. What
+        # separates them is whether anyone was still getting out near the
+        # end. MEASURED on a deadlocked consist: the last completion was at
+        # 684 s while max_time was 1500, 2000 and 6000 s in turn, and all
+        # three gave IDENTICAL results -- 149 out, 55 stuck. Advising a
+        # higher max_time there is wrong, so the quiet tail decides.
         reached = summary.get("occupants", 0) - remaining
         sim_end = summary.get("sim_end") or 0.0
-        hit_limit = bool(max_time) and sim_end >= max_time * 0.99
+        last_out = (comp or {}).get("max") or 0.0
+        quiet = sim_end - last_out
+        still_moving = bool(sim_end) and quiet <= max(60.0, 0.1 * sim_end)
         detail = (
-            f"beh narazil na max_time = {max_time:.0f} s, takze RSET je "
+            f"posledni osoba prosla v {last_out:.0f} s a beh skoncil v "
+            f"{sim_end:.0f} s, takze se jeste evakuovalo -> RSET je "
             "CENZUROVANY, ne skutecny. Zvys max_time v [param], jinak by se "
             "takovy run nesmel dostat do trenovacich dat."
-            if hit_limit else
-            "beh skoncil driv nez na max_time, takze osoby jsou uvizle - "
-            "to uz je zavada geometrie."
+            if still_moving else
+            f"po {last_out:.0f} s uz neprosel nikdo, prestoze beh trval do "
+            f"{sim_end:.0f} s ({quiet:.0f} s ticha) -> osoby jsou UVIZLE, "
+            "zvyseni max_time nepomuze. Hledej hrdlo, ktere se neprotoci."
         )
         expl = f" (nad {parked} zamerne neevakuujicich)" if parked else ""
         problems.append(

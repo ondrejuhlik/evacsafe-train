@@ -77,6 +77,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import logging
 import math
 import random
@@ -1711,7 +1712,48 @@ def _park_wheelchair_occupants(out: PathfinderModel,
 # The global [param] vel_from_density switch does NOT gate this: measured
 # 424.7 s at both 0 and 1, while OccProfile.FUNDAMENTAL moved RSET to
 # 509.1 s under either. So speed-density is a per-profile property here.
-FUNDAMENTAL = {"sfpe": 0, "constant": 2}
+# Speed-density is a per-profile function index into [functions], and the
+# tables are merged across modules, so the index is whatever the union
+# produced -- never a constant. The two targets are found by SHAPE:
+#
+#   sfpe      the Nelson-Mowrer curve: a two-point line whose normalised
+#             slope is -0.266/(1-0.266*0.54) = -0.311 per person/m2
+#   constant  any function flat at 1.0, i.e. no reduction
+#
+# MEASURED: an absent OccProfile.FUNDAMENTAL already means the SFPE curve.
+# Setting it explicitly on Child and Senior gave a bit-identical run, so
+# Pathfinder writes the key only when it differs from that default. A
+# profile that wants `constant` therefore MUST carry the key; one that
+# wants `sfpe` may leave it out.
+SFPE_SLOPE = -0.266 / (1 - 0.266 * 0.54)
+
+
+def _function_index(out: PathfinderModel, kind: str) -> int:
+    """Index in [functions] of the SFPE curve or of a no-reduction function."""
+    for i, row in enumerate(out.lookup("[functions]")):
+        if not row.strip():
+            continue
+        try:
+            f = json.loads(row)
+        except json.JSONDecodeError:
+            continue
+        if kind == "sfpe":
+            if f.get("type") != "pw" or len(f.get("x", [])) != 2:
+                continue
+            (x0, x1), (y0, y1) = f["x"], f["y"]
+            if x1 > x0 and abs(
+                    (y1 - y0) / (x1 - x0) - SFPE_SLOPE
+            ) / abs(SFPE_SLOPE) < 0.02:
+                return i
+        elif kind == "constant":
+            if f.get("type") == "const" and abs(f.get("val", 0) - 1.0) < 1e-9:
+                return i
+            if f.get("type") == "pw" and set(f.get("y", [])) == {1.0}:
+                return i
+    raise AssemblyError(
+        f"[functions] contains no {kind!r} function; the module exports must "
+        f"provide one for speed_density to be set from the config"
+    )
 
 # Occupant rows carry their own copies of these, drawn by the GUI for the
 # profile the occupant had at export time. They take precedence over the
@@ -1770,6 +1812,37 @@ def _dist_row(spec: dict) -> str:
     raise AssemblyError(f"Unsupported distribution kind {kind!r}.")
 
 
+#: Keys copied verbatim from an existing profile when injecting a new one.
+#: Each indexes [distributions], so a literal index here would be wrong the
+#: moment the tables are merged in a different order.
+INHERITED_PROFILE_KEYS = ("OccProfile.LOCAL_TRAVEL_TIME_FACTOR",
+                          "OccProfile.ELEVATOR_WAIT_TIME_MAX",
+                          "OccProfile.PROP_SOCIAL_DIST")
+
+
+def _inherited_profile_fields(out: PathfinderModel) -> list[str]:
+    """Boilerplate profile keys, lifted from a profile already in the model.
+
+    Reads them off the existing rows rather than assuming an index, and
+    stays silent about any that no profile defines -- an absent key falls
+    back to the solver's own default, which is safer than a guessed index
+    pointing at a distribution in the wrong unit.
+    """
+    found: dict[str, str] = {}
+    for row in out.lookup("[profiles]"):
+        for key in INHERITED_PROFILE_KEYS:
+            if key in found:
+                continue
+            m = re.search(rf'"{re.escape(key)}":(\d+)', row)
+            if m:
+                found[key] = m.group(1)
+    missing = [k for k in INHERITED_PROFILE_KEYS if k not in found]
+    if missing:
+        logger.info("no existing profile defines %s; left unset so the "
+                    "solver default applies", ", ".join(missing))
+    return [f'"{k}":{v}' for k, v in found.items()]
+
+
 def inject_profiles(out: PathfinderModel, profiles: dict,
                     wanted: list[str]) -> dict[str, int]:
     """Add profiles from occupant_profiles.yaml to a composed model.
@@ -1813,15 +1886,21 @@ def inject_profiles(out: PathfinderModel, profiles: dict,
                                    ", ".join(shape_fields))
 
         sd = spec.get("speed_density", "constant")
-        if sd not in FUNDAMENTAL:
+        if sd not in ("sfpe", "constant"):
             raise AssemblyError(f"Unknown speed_density {sd!r} for {key!r}.")
+        fund = _function_index(out, sd)
         fields = [f'"OccProfile.NAME":"{pf_name}"',
                   f'"OccProfile.SHAPE":{shape_idx}',
                   f'"OccProfile.MAXVEL":{speed_idx}',
-                  f'"OccProfile.FUNDAMENTAL":{FUNDAMENTAL[sd]}',
-                  '"OccProfile.LOCAL_TRAVEL_TIME_FACTOR":3',
-                  '"OccProfile.ELEVATOR_WAIT_TIME_MAX":4',
-                  '"OccProfile.PROP_SOCIAL_DIST":2']
+                  f'"OccProfile.FUNDAMENTAL":{fund}']
+        # The remaining keys are boilerplate that must still point at the
+        # right [distributions] rows. Their indices used to be written out
+        # literally, which broke as soon as the tables were merged: index 3
+        # became a 0 s constant where LOCAL_TRAVEL_TIME_FACTOR needs a
+        # dimensionless one, and the solver died with
+        # "ConversionException: Cannot convert from s to .". Inheriting them
+        # from a profile already in the model is correct under any ordering.
+        fields += _inherited_profile_fields(out)
         if "squeeze_factor" in spec:
             fields.append('"OccProfile.MIN_SQUEEZE_FACTOR_CONST":'
                           f'"{spec["squeeze_factor"]}"')
