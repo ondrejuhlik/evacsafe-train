@@ -71,6 +71,7 @@ from train_assembly import (
     assemble,
     integrity_check,
     module_capacity,
+    write_run_variants,
 )
 
 logger = logging.getLogger(__name__)
@@ -188,6 +189,7 @@ def load_campaign(path: Path) -> dict:
         "min_wagons": int(run.get("min_wagons", 3)),
         "max_wagons": int(run.get("max_wagons", 16)),
         "max_time": float(run.get("max_time", 10000.0)),
+        "runs_per_scenario": int(run.get("runs_per_scenario", 30)),
         "p_one_blocked": float(exits.get("p_one_blocked", 0.3)),
         "occ_min_factor": float(occ.get("min_factor", 0.2)),
         "occ_dispersion": float(occ.get("dispersion", 60.0)),
@@ -388,9 +390,10 @@ def main(argv=None) -> int:
     if args.seed is not None:
         camp["seed"] = args.seed
     logger.info("kampan: %s", args.campaign.name)
-    logger.info("  scenaru %d, seed %d, vagonu %d-%d, max_time %g s",
-                camp["n_scenarios"], camp["seed"], camp["min_wagons"],
-                camp["max_wagons"], camp["max_time"])
+    logger.info("  scenaru %d po %d Monte Carlo bezich, seed %d, "
+                "vagonu %d-%d, max_time %g s",
+                camp["n_scenarios"], camp["runs_per_scenario"], camp["seed"],
+                camp["min_wagons"], camp["max_wagons"], camp["max_time"])
     logger.info("  jeden exit zablokovan s p=%.2f; obsazenost vagonu v "
                 "[%.2f, 1.0] kapacity, dispersion %g",
                 camp["p_one_blocked"], camp["occ_min_factor"],
@@ -527,6 +530,12 @@ def main(argv=None) -> int:
                 raise AssemblyError(
                     f"expected one max_time line in [param], found {n_mt}")
             target.write_text(txt, encoding="utf-8", newline=chr(10))
+            # Monte Carlo variants. Each gets fresh per-occupant seeds AND
+            # loses the materialised MAXVEL; measured, either alone
+            # reproduces the base run exactly, so both are needed for the
+            # runs to differ in anything but conflict resolution.
+            n_runs = camp["runs_per_scenario"]
+            runs = write_run_variants(target, n_runs, camp["seed"] + i)
             (target.parent / f"{scenario}_views.json").write_text(
                 "[]", encoding="utf-8"
             )
@@ -546,6 +555,7 @@ def main(argv=None) -> int:
                     else 0.0, 2),
                 "LoadFactorRealised": round(
                     sum(occupancy) / sum(capacities), 4),
+                "RunsWritten": len(runs),
                 "status": "ok",
                 "model": str(target),
             })

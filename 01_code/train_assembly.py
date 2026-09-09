@@ -367,6 +367,83 @@ def _remap_profile_row(body: str, maps: dict[str, dict[int, int]],
 MAX_LOAD_FACTOR = 1.0
 
 
+#: Per-occupant keys that Pathfinder REQUIRES; removing either one makes the
+#: parser fail. Established by removing each in turn.
+REQUIRED_OCCUPANT_KEYS = ("OccProfile.REAC_TIME",
+                          "OccProfile.DIST_TRAVELLED_DOUBLE_DIST")
+
+#: Removed for a Monte Carlo run so the profile's distribution is drawn
+#: afresh. Only MAXVEL: PRIORITY_LEVEL and CURR_DOOR_PREF can also go, but
+#: they are not what the campaign varies and dropping them shifted RSET on
+#: their own (477.7 and 467.8 against 480.5).
+RESAMPLED_OCCUPANT_KEYS = ("OccProfile.MAXVEL",)
+
+
+def write_run_variants(model_path: Path, n_runs: int, seed: int,
+                       out_dir: Path | None = None) -> list[Path]:
+    """Write `n_runs` Monte Carlo variants of one scenario model.
+
+    Each variant gets a fresh unique rseed and orientSeed for every
+    occupant, and has the materialised MAXVEL removed so the profile's
+    speed distribution is drawn again. Both are needed: see this module's
+    measurements -- either alone reproduces the baseline exactly.
+
+    Returns the paths written, one directory per run so the solver's output
+    files do not collide.
+    """
+    if n_runs < 1:
+        raise AssemblyError(f"n_runs must be at least 1, got {n_runs}")
+    text = model_path.read_text(encoding="utf-8")
+    m = re.search(r"(?ms)^\[occupants\]\n(.*?)(?=^\[)", text)
+    if not m:
+        raise AssemblyError(f"{model_path.name} has no [occupants] section")
+    rows = [r for r in m.group(1).splitlines() if r.strip()]
+    if not rows:
+        raise AssemblyError(f"{model_path.name} has no occupants")
+    for key in REQUIRED_OCCUPANT_KEYS:
+        if f'"{key}"' not in rows[0]:
+            logger.warning(
+                "occupant rows lack %s, which Pathfinder requires; runs may "
+                "fail to parse", key)
+
+    base = out_dir or model_path.parent / "runs"
+    stem = model_path.stem
+    written: list[Path] = []
+    for run in range(1, n_runs + 1):
+        rng = random.Random((seed, run, stem).__hash__() & 0xFFFFFFFF)
+        out_rows = []
+        for row in rows:
+            for key in RESAMPLED_OCCUPANT_KEYS:
+                row = re.sub(rf',"{re.escape(key)}":"[^"]*"', "", row)
+            # 62 bits keeps the value inside a signed 64-bit long, which is
+            # what the exporter writes.
+            row = re.sub(r'"rseed":-?\d+',
+                         lambda _: f'"rseed":{rng.getrandbits(62)}', row)
+            row = re.sub(r'"orientSeed":-?\d+',
+                         lambda _: f'"orientSeed":{rng.getrandbits(62)}', row)
+            out_rows.append(row)
+        body = "\n".join(out_rows) + "\n"
+        variant = text[:m.start(1)] + body + text[m.end(1):]
+        # The solver names its outputs from [param]; give each run its own
+        # so 30 runs in 30 directories cannot overwrite one another.
+        # Both spellings appear in [param]: "2000.pfd" and
+        # "2000_summary.txt". The underscore form goes first, otherwise the
+        # dot form leaves it untouched and thirty runs write one summary.
+        variant = variant.replace(f'"{stem}_', f'"{stem}_r{run:02d}_')
+        variant = variant.replace(f'"{stem}.', f'"{stem}_r{run:02d}.')
+
+        d = base / f"r{run:02d}"
+        d.mkdir(parents=True, exist_ok=True)
+        target = d / f"{stem}_r{run:02d}.txt"
+        target.write_text(variant, encoding="utf-8", newline="\n")
+        (d / f"{stem}_r{run:02d}_views.json").write_text(
+            "[]", encoding="utf-8")
+        written.append(target)
+    logger.info("%s: %d Monte Carlo behu (novy rseed a orientSeed, MAXVEL "
+                "pretazen z profilu)", stem, n_runs)
+    return written
+
+
 def module_capacity(module: WagonModule) -> int:
     """Occupants the module was authored with, i.e. its seat capacity."""
     return len(module.model.occupants)

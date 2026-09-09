@@ -30,6 +30,23 @@ run:
   min_wagons: 3
   max_wagons: 16
 
+  # Kolik Monte Carlo behu na scenar. Publikace jich delala 30 (sekce 4.2)
+  # a konvergencni studie tam ukazala, ze 30 staci na dostatecne presny
+  # prumer celkoveho evakuacniho casu.
+  #
+  # MERENO na nasi geometrii: rozptyl RSET pres behy je sd 41,1 s na
+  # stredu 447,3 s, tedy 9,2 %. Pri 30 bezich je standardni chyba
+  # prumeru 9,2/sqrt(30) = 1,7 %, coz je to, co ta konvergencni studie
+  # tvrdi.
+  #
+  # Kazdy beh dostane nova unikatni rseed a orientSeed pro kazdou osobu
+  # a odebrany OccProfile.MAXVEL, aby se rychlost pretahla z distribuce
+  # profilu. MERENO, ze ani jedna zmena samostatne nefunguje: novy rseed
+  # sam dal rychlosti SHODNE se zakladem (128 unikatnich, RSET
+  # 480,5 -> 479,0), odebrany MAXVEL sam take (RSET 480,5), teprve obojí
+  # dohromady dalo 162 unikatnich rychlosti a RSET 436-497 s.
+  runs_per_scenario: 30
+
   # max_time zapsany do kazdeho scenare, prepisuje 3600 s z modulu.
   #
   # MERENO: typicky scenar (16 vagonu, LoadFactor 1,0, 1118 osob) dal RSET
