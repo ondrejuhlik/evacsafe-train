@@ -86,8 +86,22 @@ def base_parser(description: str) -> argparse.ArgumentParser:
     return parser
 
 
+#: Keys in paths.yaml whose value is NOT a path and must be left alone.
+#:
+#: console_mainclass is a Java class name, "inferno/TestSim". Resolving it
+#: turned it into D:\...\SURROGATE_TRAIN\inferno\TestSim, and the solver
+#: then failed with a bare ClassNotFoundException that named the mangled
+#: path -- every run of a campaign, in zero seconds, with no simulation
+#: output. validate_consist.py never hit it because it reads the YAML raw.
+NON_PATH_KEYS = frozenset({"console_mainclass"})
+
+
 def resolve_paths(config_path: Path) -> dict:
-    """Load paths.yaml and resolve relative entries against the repo root."""
+    """Load paths.yaml and resolve relative entries against the repo root.
+
+    Every string is treated as a path except the keys in NON_PATH_KEYS; a
+    value that merely contains a slash is not necessarily a path.
+    """
     import yaml
 
     with Path(config_path).open(encoding="utf-8") as fh:
@@ -95,15 +109,17 @@ def resolve_paths(config_path: Path) -> dict:
 
     repo_relative = cfg.get("repo_relative", True)
 
-    def _resolve(value):
+    def _resolve(value, key=None):
         if isinstance(value, dict):
-            return {k: _resolve(v) for k, v in value.items()}
+            return {k: _resolve(v, k) for k, v in value.items()}
+        if key in NON_PATH_KEYS:
+            return value
         if isinstance(value, str) and repo_relative:
             path = Path(value)
             return path if path.is_absolute() else REPO_ROOT / path
         return value
 
-    return {k: _resolve(v) for k, v in cfg.items()}
+    return {k: _resolve(v, k) for k, v in cfg.items()}
 
 
 def log_run_header(logger: logging.Logger, script: str, args) -> None:
