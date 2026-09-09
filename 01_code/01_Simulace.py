@@ -97,8 +97,19 @@ SCRIPT = "01_Simulace.py"
 #: -- see allocate_occupancy for why those cannot both be free.
 OCCUPANCY_MIN_FACTOR = 0.5
 #: Dirichlet concentration over the capacity shares. Lower means more
-#: uneven wagons. A modelling choice, not a measurement.
-#: TODO: podklad pro nerovnomernost obsazeni vagonu ve skutecnem provozu.
+#: uneven wagons.
+#:
+#: MERENO, ze nerovnomernost na RSET pusobi: pri stejnem celkovem poctu
+#: osob a LoadFactor 0,80 dala rovnomerna souprava 665,4 s a extremne
+#: nerovnomerna 723,8 s, tedy +8,8 %. LoadFactor sam o sobe RSET
+#: nepredpovi a nesena informace je v CountOccPerWagonMax. Pri LoadFactor
+#: 0,60 byl efekt jen +1,4 % a nemonotonni, takze pri nizkem obsazeni
+#: neprokazany - dva body, jedna souprava, jeden seed na variantu.
+#:
+#: Tato hodnota NENI fyzikalni parametr a nepotrebuje normativni podklad:
+#: pro surogat nejde o to, aby vzorkovaci rozdeleni odpovidalo provozu,
+#: ale aby POKRYLO vstupni prostor, na ktery se model bude ptat. Sirsi
+#: rozptyl nez realny je proto bezpecny smer, uzsi nikoli.
 OCCUPANCY_DISPERSION = 60.0
 
 #: Sampled walkway variable -> WalkwayParams field.

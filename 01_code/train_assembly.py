@@ -401,9 +401,11 @@ def allocate_occupancy(capacities: Sequence[int], load_factor: float,
     a half-loaded consist produced wagons at 0 to 13 % of capacity, which is
     not a half-loaded train.
 
-    Lower `dispersion` means more uneven wagons. The value is a modelling
-    choice, not a measurement.
-    TODO: podklad pro nerovnomernost obsazeni vagonu ve skutecnem provozu.
+    Lower `dispersion` means more uneven wagons. Unevenness is worth
+    keeping: measured at a fixed total, LoadFactor 0.80 gave 665.4 s evenly
+    loaded against 723.8 s extremely unevenly, so the train-level factor
+    alone does not determine RSET. The value is a design-of-experiment
+    choice covering the input space, not a physical parameter.
     """
     caps = list(capacities)
     total_cap = sum(caps)
