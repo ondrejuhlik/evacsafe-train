@@ -262,6 +262,10 @@ profiles:
   # nemusel drzet jako konstanta v train_assembly.
   wheelchair:
     pathfinder_name: "Wheelchair"
+    # fialova - odlisena od zelene Child, se kterou se v modulech
+    # shodovala, takze v prohlizeci nebyla od deti rozeznatelna.
+    # GUI ekvivalent 0-255: 140, 51, 191
+    color: [0.55, 0.2, 0.75, 1.0]
     # Zadny pathfinder_behavior: profil nechodi a behavior mu
     # prirazuje _park_wheelchair_occupants.
     evacuates: false

@@ -1709,8 +1709,17 @@ def _park_wheelchair_occupants(out: PathfinderModel,
     wait_idx_dist = _find_or_add_dist(out, ZERO_TIME_ROW)
     behaviours = out.lookup("[behaviors]")
     wait_idx = len(behaviours)
+    # The parking behaviour is generated here, after _apply_profile_colors
+    # has run, so it takes the colour itself -- otherwise the wheelchair
+    # profile would be purple while its behaviour stayed unpainted.
+    colour = ""
+    for spec in (profiles or {}).values():
+        if spec.get("pathfinder_name") == matched and spec.get("color"):
+            lit = "[" + ",".join(_num(v) for v in spec["color"]) + "]"
+            colour = f'"color":{lit},'
+            break
     behaviours = list(behaviours) + [
-        '{"name":"OOSPO wait in place",'
+        "{" + colour + '"name":"OOSPO wait in place",'
         f'"script":"wait mode AVOID curve {wait_idx_dist}"}}'
     ]
     out.raw["[behaviors]"] = [f"{i}: {r}" for i, r in enumerate(behaviours)]
