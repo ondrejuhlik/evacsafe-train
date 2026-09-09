@@ -101,6 +101,11 @@ profiles:
         jako stred a polorozsah. Kontrola: CV 0,123 proti CV dospelych
         0,109 - konzistentni. Hranice jsou puvodni dve hodnoty.
         TODO: nahradit antropometrickym zdrojem pro deti 3-10 let.
+    # Nastaveno v GUI. Odpovida hloubce hrudniku, tedy sirce
+    # cloveka otoceneho bokem - to je fyzikalni vyznam tohoto
+    # parametru, viz blok o 'otoceni bokem' nize. Uzivatel ho
+    # odstupnoval jako ~0,72 x stredni sirka ramen.
+    min_diameter: 0.205
     speed_density: sfpe        # volna rychlost -> SFPE krivka plati
     jump_delay_before: 2.5
     jump_delay_after: 0.5
@@ -140,6 +145,11 @@ profiles:
         Najmanova Tab. 13 - dotaznik na miste u ucastniku zkousek.
         Zkraceni asymetricke dle publikace (mu - 1,54 sigma,
         mu + 2,46 sigma).
+    # Nastaveno v GUI. Odpovida hloubce hrudniku, tedy sirce
+    # cloveka otoceneho bokem - to je fyzikalni vyznam tohoto
+    # parametru, viz blok o 'otoceni bokem' nize. Uzivatel ho
+    # odstupnoval jako ~0,72 x stredni sirka ramen.
+    min_diameter: 0.33
     speed_density: constant    # rychlost uz hustotu obsahuje
     jump_delay_before: 0.0
     jump_delay_after: 0.0
@@ -184,9 +194,26 @@ profiles:
         Sigma 4,4 cm je KONSTRUKCE - dopocitana z variacniho koeficientu
         ramen dospelych 0,109. Zkraceni +-2 sigma.
         TODO: nahradit antropometrickym zdrojem pro populaci 60+.
+    # Nastaveno v GUI. Odpovida hloubce hrudniku, tedy sirce
+    # cloveka otoceneho bokem - to je fyzikalni vyznam tohoto
+    # parametru, viz blok o 'otoceni bokem' nize. Uzivatel ho
+    # odstupnoval jako ~0,72 x stredni sirka ramen.
+    min_diameter: 0.28
     speed_density: sfpe        # volna rychlost -> SFPE krivka plati
     jump_delay_before: 2.0
     jump_delay_after: 1.0
+
+  # ----------------------------------------------------------
+  # Vozickari. NEEVAKUUJI - viz blok VOZICKARI nize. Zapsani jako profil,
+  # aby verifikator vedel, ze v modulu oospo patri, a aby se jeho nazev
+  # nemusel drzet jako konstanta v train_assembly.
+  wheelchair:
+    pathfinder_name: "Wheelchair"
+    evacuates: false
+    note: >
+      Rychlost ani ramena se neuvadeji zamerne: profil nechodi, takze by
+      to byly nepouzite hodnoty predstirajici podklad. Occshape je
+      "Default Wheelchair" z Pathfinderu, polygon 1,04 x 0,60 m.
 
   # ----------------------------------------------------------
   # Dva pomocne typy z Tab. 13 - nejsou vekova skupina, ale situace.

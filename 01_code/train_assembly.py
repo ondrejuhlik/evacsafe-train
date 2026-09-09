@@ -475,7 +475,8 @@ def load_walkway(spec: dict) -> WagonModule:
 def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
              token: str = "PRECHOD", tol: float = 1e-2,
              walkway_spec: dict | None = None,
-             walkway_params: "WalkwayParams | None" = None) -> PathfinderModel:
+             walkway_params: "WalkwayParams | None" = None,
+             profiles: dict | None = None) -> PathfinderModel:
     """Compose a consist and return the merged model."""
     if not consist:
         raise AssemblyError("Empty consist.")
@@ -714,7 +715,7 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
     _renumber_node_f2(out)
     _rebuild_behaviour(out, modules[0],
                        lookup_maps["[distributions]"][0])
-    out.parked_occupants = _park_wheelchair_occupants(out)
+    out.parked_occupants = _park_wheelchair_occupants(out, profiles)
     _rebuild_param(out, name)
     _rebuild_hierarchy(out, modules[0])
 
@@ -1610,10 +1611,21 @@ def _rebuild_behaviour(out: PathfinderModel, template: WagonModule,
 # put for the whole run instead of walking to an exit at ambulant speed --
 # which is what happened while they shared behaviour 0, and was physically
 # impossible (78.8-115.8 s against a 267.7 s population average).
-# As named in the Pathfinder GUI. It was "OOSPO" in the first export and is
-# "Wheelchair" in the current one; a rename here silently parks nobody, so
-# _park_wheelchair_occupants reports when it finds no match.
+# Fallback only. The name comes from occupant_profiles.yaml -- the profile
+# whose `evacuates` is false -- so a GUI rename is a config edit rather than
+# a code edit. It was "OOSPO" in the first export and is "Wheelchair" now,
+# and a stale name here silently parks nobody, which is the one outcome this
+# must never produce quietly.
 WHEELCHAIR_PROFILE = "Wheelchair"
+
+
+def non_evacuating_names(profiles: dict | None) -> list[str]:
+    """Pathfinder names of profiles the config marks as not self-evacuating."""
+    if not profiles:
+        return [WHEELCHAIR_PROFILE]
+    names = [spec["pathfinder_name"] for spec in profiles.values()
+             if spec.get("evacuates") is False and "pathfinder_name" in spec]
+    return names or [WHEELCHAIR_PROFILE]
 
 # The parked occupants' wait length is looked up by CONTENT, not by a fixed
 # index: [distributions] is merged across modules now, so the numbering is
@@ -1637,7 +1649,8 @@ def _find_or_add_dist(out: PathfinderModel, row: str) -> int:
     return len(rows)
 
 
-def _park_wheelchair_occupants(out: PathfinderModel) -> int:
+def _park_wheelchair_occupants(out: PathfinderModel,
+                               profiles: dict | None = None) -> int:
     """Give wheelchair occupants a behaviour that never reaches an exit.
 
     Returns the number of occupants parked, which the caller records so the
@@ -1646,10 +1659,16 @@ def _park_wheelchair_occupants(out: PathfinderModel) -> int:
     Must run after _rebuild_behaviour, which overwrites raw["[behaviors]"].
     """
     prof_rows = out.lookup("[profiles]")
+    wanted = non_evacuating_names(profiles)
     target = None
+    matched = None
     for i, row in enumerate(prof_rows):
-        if f'"OccProfile.NAME":"{WHEELCHAIR_PROFILE}"' in row.replace(" ", ""):
-            target = i
+        squashed = row.replace(" ", "")
+        for name in wanted:
+            if f'"OccProfile.NAME":"{name.replace(" ", "")}"' in squashed:
+                target, matched = i, name
+                break
+        if target is not None:
             break
     if target is None:
         present = sorted(
@@ -1661,7 +1680,7 @@ def _park_wheelchair_occupants(out: PathfinderModel) -> int:
             "present: %s. If one of these is the wheelchair profile, set "
             "WHEELCHAIR_PROFILE to its name -- otherwise wheelchair users "
             "evacuate at ambulant speed, which is what this exists to "
-            "prevent.", WHEELCHAIR_PROFILE, present)
+            "prevent.", wanted, present)
         return 0
 
     wait_idx_dist = _find_or_add_dist(out, ZERO_TIME_ROW)
@@ -1679,7 +1698,7 @@ def _park_wheelchair_occupants(out: PathfinderModel) -> int:
             occ.data["behavior"] = wait_idx
             parked += 1
     logger.info("parked %d occupant(s) of profile %d (%s) on behaviour %d",
-                parked, target, WHEELCHAIR_PROFILE, wait_idx)
+                parked, target, matched, wait_idx)
     return parked
 
 
