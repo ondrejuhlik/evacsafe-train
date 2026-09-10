@@ -497,7 +497,12 @@ def main(argv: list[str] | None = None) -> int:
     with args.profiles.open(encoding="utf-8") as fh:
         profiles_cfg = yaml.safe_load(fh)["profiles"]
 
-    root = args.modules.resolve().parents[2]
+    # Module paths in the catalogue are repo-relative, so the base is the
+    # repo root -- derived from THIS file, not from how deep the catalogue
+    # happens to sit. Deriving it from the catalogue silently resolved
+    # against the wrong root for any catalogue outside 01_code/config,
+    # which is exactly where a test catalogue goes.
+    root = Path(__file__).resolve().parents[2]
     total = 0
     for kind, spec in catalogue.items():
         if args.only and kind not in args.only:
