@@ -230,9 +230,14 @@ def parse_summary(path: Path) -> dict:
     out["TravelMax"] = dists.get("Max", math.nan)
     out["TravelStd"] = dists.get("StdDev", math.nan)
 
+    # NOTE the Completed / Did not Complete lines are ABSENT when every
+    # occupant finishes -- verified on a run where all 76 left: the summary
+    # jumps straight from "Total Occupants: 76" to the completion times.
+    # They are read here only as a cross-check; the authoritative counts
+    # come from occupants.csv, which always lists every occupant.
     for label, key in (("Total Occupants:", "CountOccSim"),
-                       ("Completed:", "CountCompleted"),
-                       ("Did not Complete:", "CountNotCompleted"),
+                       ("Completed:", "_SummaryCompleted"),
+                       ("Did not Complete:", "_SummaryNotCompleted"),
                        ("Triangles:", "CountTriangles")):
         m = re.search(rf"{re.escape(label)}\s*([\d,.]+)", text)
         out[key] = _num(m.group(1)) if m else math.nan
@@ -418,6 +423,15 @@ def extract_run(model: Path, groups: dict[str, set[str]],
 
     finished = [o for o in occ.values() if o["completed"]]
     row["CountOccParsed"] = len(occ)
+    row["CountCompleted"] = len(finished)
+    row["CountNotCompleted"] = len(occ) - len(finished)
+    for key, mine in (("_SummaryCompleted", row["CountCompleted"]),
+                      ("_SummaryNotCompleted", row["CountNotCompleted"])):
+        theirs = row.pop(key, math.nan)
+        if math.isfinite(theirs) and int(theirs) != mine:
+            logger.warning("%s: summary hlasi %s = %d, occupants.csv %d",
+                           stem, key.replace("_Summary", ""),
+                           int(theirs), mine)
     if math.isfinite(row.get("CountOccSim", math.nan)) and             int(row["CountOccSim"]) != len(occ):
         logger.warning("%s: summary hlasi %d osob, occupants.csv ma %d",
                        stem, int(row["CountOccSim"]), len(occ))

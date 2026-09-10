@@ -27,8 +27,27 @@ run:
   seed: 42
 
   # Delka soupravy. 16 je maximum pro vysokorychlostni soupravy v EU.
+  #
+  # REALNE FORMACE ICE3neo JSOU JEN DVE. Overeno: DB rada 408 (Siemens
+  # Velaro MS) je PEVNA osmivozova jednotka, ~200 m, 439 mist, ktera jezdi
+  # i ve dvojite trakci na 16 vozu. Merenim potvrzeno na nasich modulech:
+  # 8 modulu = 195,1 m, 16 modulu = 390,1 m, tedy pres naraziky ~200
+  # a ~400 m. Jine pocty vozu zadny ICE3neo nepredstavuji.
+  #
+  # Rozsah 3-16 se PRESTO trenuje (rozhodnuti uzivatele 2026-09-10):
+  # prodavany artefakt je genericka sada vah a zakaznicka geometrie je
+  # vstupni konfigurace, takze dataset ma pokryvat zeleznicni materiál
+  # obecne - Railjet 7 vozu, regionalni jednotky 2-5. Kdyby se trenovalo
+  # jen na {8, 16}, byly by LenTrain, CountSeatsTotal a CountDoorsAvail
+  # perfektne kolinearni s binarnim CountWagons, model by se o vliv
+  # geometrie nenaucil nic a MODEL_VALIDITY_RANGES by musely cokoli jineho
+  # odmitnout jako extrapolaci.
   min_wagons: 3
   max_wagons: 16
+
+  # Realne formace ICE3neo. Drzi se zvlast pro held-out validaci a pilot:
+  # na nich se meri, jak model trefuje soupravu, ktera opravdu jezdi.
+  validation_wagon_counts: [8, 16]
 
   # Kolik Monte Carlo behu na scenar. Publikace jich delala 30 (sekce 4.2)
   # a rseed kazdeho agenta menila priamo ve vstupnim souboru pred kazdym

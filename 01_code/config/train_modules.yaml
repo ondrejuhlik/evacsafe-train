@@ -44,7 +44,7 @@ interface_token: PRECHOD
 modules:
 
   celo:
-    path: 02_model/ICE3neo/ICE3neo_celo/ICE3neo_celo.txt
+    path: 02_model/ICE3neo/ICE3neo_celo_2/ICE3neo_celo.txt
     front: null                                        # ciheln vozu, nelze pripojit
     rear: PRECHOD_ICE3neo_2trida_celo
     note: >
@@ -52,7 +52,7 @@ modules:
       rozhrani; ma sice take dva verty, ale nejde o aperturu.
 
   standard:
-    path: 02_model/ICE3neo/ICE3neo_standard/ICE3neo_standard.txt
+    path: 02_model/ICE3neo/ICE3neo_standard_2/ICE3neo_standard.txt
     front: PRECHOD_ICE3neo_2trida_celo
     rear: PRECHOD_ICE3neo_2trida_standard
 
@@ -107,12 +107,12 @@ modules:
   # ----------------------------------------------------------
 
   gastro:
-    path: 02_model/ICE3neo/ICE3neo_gastro/ICE3neo_gastro.txt
+    path: 02_model/ICE3neo/ICE3neo_gastro_2/ICE3neo_gastro.txt
     front: PRECHOD_ICE3neo_2trida_standard
     rear: ICE3neo_2trida_gastro_PRECHOD
 
   oospo:
-    path: 02_model/ICE3neo/ICE3neo_oospo/ICE3neo_oospo.txt
+    path: 02_model/ICE3neo/ICE3neo_oospo_2/ICE3neo_oospo.txt
     front: ICE3neo_2trida_gastro_PRECHOD
     rear: null
     note: >
@@ -154,7 +154,7 @@ modules:
 # vlaku.
 walkway:
   lavka:
-    path: 02_model/ICE3neo/ICE3neo_lavka/ICE3neo_lavka.txt
+    path: 02_model/ICE3neo/ICE3neo_lavka_2/ICE3neo_lavka.txt
     room: LAVKA
     connect_doors: '_up_.*door$'
 

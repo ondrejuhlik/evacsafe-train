@@ -219,7 +219,15 @@ egress_target:
     unit: "-"
     kind: categorical
     levels:
-      - walkway_to_station    # skrze evakuacni lavku do stanice
+      # AKTIVNI REZIM, jediny modelovany (rozhodnuti uzivatele 2026-09-10):
+      # evakuace po evakuacni lavce do PROPOJKY, ktera vede do druhe
+      # tunelove trouby. Propojka je exit; neni to stanice, prestoze to
+      # nazvy features WidthStationExit / DistToStation / CountStationExits
+      # jeste rikaji - prejmenovani je otevrene.
+      - walkway_to_exit       # po lavce do propojky do druhe trouby
+      # Zbyle tri jsou budoucnost, ne sampling knob: kazdy potrebuje jinou
+      # geometrii cile (jiny vyskovy rozdil, jina sirka, jina navazna
+      # trasa), tedy samostatnou modelovaci praci.
       - train_exterior_only   # pouze ven z vlaku (prostor tunelu / kolejiste)
       - adjacent_wagon        # do jineho vagonu
       - direct_to_station     # primo do stanice (souprava u nastupiste)
@@ -235,7 +243,7 @@ egress_target:
     range: [0.70, 1.50]
     source: "TSI SRT (EU 1303/2014) - lavka min. 0,75 m; CSN 73 7508"
     note: >
-      Platna jen pro EgressMode = walkway_to_station. Scenarova promenna;
+      Platna jen pro EgressMode = walkway_to_exit. Scenarova promenna;
       realizuje se parametrem walkway.geometry.width, ktery pas rozsiruje
       OD VLAKU - blizsi hrana je dana nastupnimi dvermi vozu a nehybe se.
       U 167 osob je 1,2 m pas dominantni hrdlo: chuze na 1 km trvala
