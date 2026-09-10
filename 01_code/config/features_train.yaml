@@ -725,6 +725,49 @@ targets:
     column: RSET
     unit: "s"
     script: 04_Train_RSET.py
+
+    # ------------------------------------------------------------
+    # PROTI CEMU MERIT CHYBU MODELU
+    # ------------------------------------------------------------
+    # RSET je MAXIMUM pres osoby, tedy sumnejsi statistika nez stred
+    # krivky. MERENO na dvou scenarich po 30 bezich, variabilita podel
+    # podilove osy (CV pres behy jednoho scenare):
+    #
+    #   podil    scenar A   scenar B
+    #    0,10      15,4 %     10,6 %   <- nejsumnejsi cast je ZACATEK
+    #    0,50       9,5 %      8,9 %
+    #    0,90       7,3 %      5,7 %   <- nejstabilnejsi bod krivky
+    #    0,95       7,2 %      7,1 %
+    #    1,00       8,7 %      9,3 %   <- RSET
+    #
+    # Nejsumnejsi neni ohon, ale zacatek: prvnich 10 % venku je minimum
+    # z logNorm doby pred pohybem pres nekolik lidi. Nez odejde vetsina,
+    # prumerovani pres stovky osob to stabilizuje. RSET se pak od minima
+    # u podilu 0,90 vraci nahoru, protoze o nem rozhoduje jeden
+    # opozdilec: t(100 %) - t(98 %) je v prumeru 37 az 85 s, tedy 9 az
+    # 13 % celkoveho RSET, v maximu 220 s.
+    #
+    # PREDIKUJE SE ALE SCENAROVY PRUMER, ne jednotlivy beh, a 30 behu ho
+    # urci presne:
+    #   sd 37,7 s -> standardni chyba prumeru 6,9 s = 1,6 %
+    #   sd 60,5 s ->                         11,0 s = 1,7 %
+    #
+    # Chyba modelu se tedy porovnava s podlahou ~1,7 %, ne s nulou. Kdyz
+    # model trefi RSET na ~2 %, vytahl z dat vse predikovatelne;
+    # pozadovat vic znamena ucit se Monte Carlo sum.
+    mc_floor_pct: 1.7
+    mc_floor_note: >
+      Standardni chyba scenaroveho prumeru pri 30 bezich. Merene na
+      dvou scenarich; prepocitat, az bude cela kampan hotova.
+
+  # Nejstabilnejsi bod krivky, veden jako PRUVODNI diagnostika, ne misto
+  # RSET. Kdyz model trefi t(90 %) a mine RSET, chyba je v opozdilci, ne
+  # v modelu toku - a to se z RSET samotneho poznat neda.
+  rset_q90:
+    column: TimeQ90
+    unit: "s"
+    script: 04_Train_RSET.py
+    note: "CV pres behy 5,7 az 7,3 %, tedy nejnizsi na cele krivce."
   evac_curve:
     unit: "s pri danem podilu"
     script: 05_Train_EvacCurve.py
