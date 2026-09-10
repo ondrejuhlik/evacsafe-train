@@ -38,15 +38,15 @@ measurement_region_seekspeed    1
 force_separation                0
 social_distance_csv_output      0
 social_distance_value           2.0
-out_occ_time_history            "ICE3neo_gastro.pfd"
-out_geom_time_history           "ICE3neo_gastro.pfg"
-out_room_usage                  "ICE3neo_gastro_rooms.csv"
-out_door_usage                  "ICE3neo_gastro_doors.csv"
-out_summary                     "ICE3neo_gastro_summary.txt"
-out_performance                 "ICE3neo_gastro_performance.txt"
-out_snapshot_base               "ICE3neo_gastro"
-out_results                     "ICE3neo_gastro.pfr"
-views                       "ICE3neo_gastro_views.json"
+out_occ_time_history            "ICE3neo_gastro_2.pfd"
+out_geom_time_history           "ICE3neo_gastro_2.pfg"
+out_room_usage                  "ICE3neo_gastro_2_rooms.csv"
+out_door_usage                  "ICE3neo_gastro_2_doors.csv"
+out_summary                     "ICE3neo_gastro_2_summary.txt"
+out_performance                 "ICE3neo_gastro_2_performance.txt"
+out_snapshot_base               "ICE3neo_gastro_2"
+out_results                     "ICE3neo_gastro_2.pfr"
+views                       "ICE3neo_gastro_2_views.json"
 
 [nodedisp]
 0: 0.19607843 1.0 0.19607843 1.0  -1
@@ -65,10 +65,10 @@ views                       "ICE3neo_gastro_views.json"
 7: "ICE3neo_2trida_gastro_up_right_1_ramp" 1, -1, -6480428140583770729, "Floor 0,0 m->ICE3neo_2trida_gastro_up_right_1_ramp"
 8: "ICE3neo_2trida_gastro_up_right_1_ramp door 1" -1, -1, -8603726045191348290, "ICE3neo_2trida_gastro_up_right_1_ramp door 1"
 9: "ICE3neo_2trida_gastro_up_right_1_ramp door 2" -1, -1, -6177237572800126945, "ICE3neo_2trida_gastro_up_right_1_ramp door 2"
-10: "PRECHOD_ICE3neo_2trida_standard" 0, -1, -8483741095174938603, "Floor 1,5 m->PRECHOD_ICE3neo_2trida_standard"
+10: "PRECHOD_ICE3neo_2trida_standard_front" 0, -1, -8483741095174938603, "Floor 1,5 m->PRECHOD_ICE3neo_2trida_standard_front"
 11: "ICE3neo_2trida_gastro_down_right_1" 0, 0, -4889884401307770332, "Floor 1,5 m->ICE3neo_2trida_gastro_down_right_1"
 12: "ICE3neo_2trida_gastro_down_left_1" 0, 1, 7753443038544173314, "Floor 1,5 m->ICE3neo_2trida_gastro_down_left_1"
-13: "ICE3neo_2trida_gastro_PRECHOD" 0, -1, 5665834691341837717, "Floor 1,5 m->ICE3neo_2trida_gastro_PRECHOD"
+13: "PRECHOD_ICE3neo_2trida_gastro_back" 0, -1, 5665834691341837717, "Floor 1,5 m->PRECHOD_ICE3neo_2trida_gastro_back"
 14: "Room489" 2, -1, 3291851206847737205, "Floor 1,5 m->Room489"
 15: "Room490" 2, -1, -4464933239683333065, "Floor 1,5 m->Room490"
 16: "Room491" 2, -1, -8855055315281548491, "Floor 1,5 m->Room491"

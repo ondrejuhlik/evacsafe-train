@@ -38,15 +38,15 @@ measurement_region_seekspeed    1
 force_separation                0
 social_distance_csv_output      0
 social_distance_value           2.0
-out_occ_time_history            "ICE3neo_celo.pfd"
-out_geom_time_history           "ICE3neo_celo.pfg"
-out_room_usage                  "ICE3neo_celo_rooms.csv"
-out_door_usage                  "ICE3neo_celo_doors.csv"
-out_summary                     "ICE3neo_celo_summary.txt"
-out_performance                 "ICE3neo_celo_performance.txt"
-out_snapshot_base               "ICE3neo_celo"
-out_results                     "ICE3neo_celo.pfr"
-views                       "ICE3neo_celo_views.json"
+out_occ_time_history            "ICE3neo_celo_2.pfd"
+out_geom_time_history           "ICE3neo_celo_2.pfg"
+out_room_usage                  "ICE3neo_celo_2_rooms.csv"
+out_door_usage                  "ICE3neo_celo_2_doors.csv"
+out_summary                     "ICE3neo_celo_2_summary.txt"
+out_performance                 "ICE3neo_celo_2_performance.txt"
+out_snapshot_base               "ICE3neo_celo_2"
+out_results                     "ICE3neo_celo_2.pfr"
+views                       "ICE3neo_celo_2_views.json"
 
 [nodedisp]
 0: 0.9 0.7 0.6 1.0  -1
@@ -61,7 +61,7 @@ views                       "ICE3neo_celo_views.json"
 3: "ICE3neo_2trida_celo_VYSTUP" 1, -1, 6498932224370034468, "Floor 0,0 m->ICE3neo_2trida_celo_VYSTUP"
 4: "ICE3neo_2trida_celo_up_door" 2, -1, -5422642681932715521, "Floor 0,0 m->ICE3neo_2trida_celo_up_door"
 5: "ICE3neo_2trida_celo_down" 2, 0, 9020222164291435522, "Floor 1,5 m->ICE3neo_2trida_celo_down"
-6: "PRECHOD_ICE3neo_2trida_celo" 2, -1, -4907206099338611625, "Floor 1,5 m->PRECHOD_ICE3neo_2trida_celo"
+6: "PRECHOD_ICE3neo_2trida_celo_back" 2, -1, -4907206099338611625, "Floor 1,5 m->PRECHOD_ICE3neo_2trida_celo_back"
 7: "Room489" 1, -1, -1925176558278206830, "Floor 1,5 m->Room489"
 8: "Room490" 1, -1, 3404768141596707605, "Floor 1,5 m->Room490"
 9: "Room491" 1, -1, -7846558273012716955, "Floor 1,5 m->Room491"

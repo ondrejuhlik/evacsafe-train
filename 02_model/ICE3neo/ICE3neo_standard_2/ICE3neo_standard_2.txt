@@ -38,15 +38,15 @@ measurement_region_seekspeed    1
 force_separation                0
 social_distance_csv_output      0
 social_distance_value           2.0
-out_occ_time_history            "ICE3neo_standard.pfd"
-out_geom_time_history           "ICE3neo_standard.pfg"
-out_room_usage                  "ICE3neo_standard_rooms.csv"
-out_door_usage                  "ICE3neo_standard_doors.csv"
-out_summary                     "ICE3neo_standard_summary.txt"
-out_performance                 "ICE3neo_standard_performance.txt"
-out_snapshot_base               "ICE3neo_standard"
-out_results                     "ICE3neo_standard.pfr"
-views                       "ICE3neo_standard_views.json"
+out_occ_time_history            "ICE3neo_standard_2.pfd"
+out_geom_time_history           "ICE3neo_standard_2.pfg"
+out_room_usage                  "ICE3neo_standard_2_rooms.csv"
+out_door_usage                  "ICE3neo_standard_2_doors.csv"
+out_summary                     "ICE3neo_standard_2_summary.txt"
+out_performance                 "ICE3neo_standard_2_performance.txt"
+out_snapshot_base               "ICE3neo_standard_2"
+out_results                     "ICE3neo_standard_2.pfr"
+views                       "ICE3neo_standard_2_views.json"
 
 [nodedisp]
 0: 0.19607843 1.0 0.19607843 1.0  -1
@@ -65,10 +65,10 @@ views                       "ICE3neo_standard_views.json"
 7: "ICE3neo_2trida_standard_up_right_ramp door 2" -1, -1, 3182002782777727503, "ICE3neo_2trida_standard_up_right_ramp door 2"
 8: "ICE3neo_2trida_VYSTUP" 2, -1, -7689094346176693577, "Floor 0,0 m->ICE3neo_2trida_VYSTUP"
 9: "ICE3neo_2trida_standard_VYSTUP" 2, -1, 5891362875499959, "Floor 0,0 m->ICE3neo_2trida_standard_VYSTUP"
-10: "PRECHOD_ICE3neo_2trida_standard" 0, -1, -8483741095174938603, "Floor 1,5 m->PRECHOD_ICE3neo_2trida_standard"
+10: "PRECHOD_ICE3neo_2trida_standard_back" 0, -1, -8483741095174938603, "Floor 1,5 m->PRECHOD_ICE3neo_2trida_standard_back"
 11: "ICE3neo_2trida_down_right" 0, 0, 7436048642892101949, "Floor 1,5 m->ICE3neo_2trida_down_right"
 12: "ICE3neo_2trida_down_left" 0, 1, 3185109254945247216, "Floor 1,5 m->ICE3neo_2trida_down_left"
-13: "PRECHOD_ICE3neo_2trida_celo" 0, -1, -4907206099338611625, "Floor 1,5 m->PRECHOD_ICE3neo_2trida_celo"
+13: "PRECHOD_ICE3neo_2trida_standard_front" 0, -1, -4907206099338611625, "Floor 1,5 m->PRECHOD_ICE3neo_2trida_standard_front"
 14: "ICE3neo_2trida_standard" 2, -1, -895122309815215157, "Floor 1,5 m->ICE3neo_2trida_standard"
 15: "Room489" 2, -1, 8364338068662611806, "Floor 1,5 m->Room489"
 16: "Room490" 2, -1, -4776365500018626770, "Floor 1,5 m->Room490"
