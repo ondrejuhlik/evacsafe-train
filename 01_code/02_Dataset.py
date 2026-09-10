@@ -6,8 +6,13 @@ run -- and produces four artefacts in data.processed:
 
   unified_dataset.parquet   one row per RUN: scenario inputs, realized
                             population statistics, and the RSET target
-  evac_curves.parquet       long form (Scenario, Run, Time, Exited),
-                            the target of 05_Train_EvacCurve.py
+  evac_curves.parquet       long form (Scenario, Run, Time, Exited);
+                            the raw curve, kept for forensics
+  curve_quantiles.parquet   long form (Scenario, Run, Fraction, Time): the
+                            curve reduced to a fixed fraction grid
+  curve_targets.parquet     the same averaged over the runs of each
+                            scenario, which is what 05_Train_EvacCurve.py
+                            predicts
   exit_usage.parquet        one row per (Scenario, Run, Door), the
                             row-per-exit target of 06_Train_ExitProp.py
   dataset_manifest.yaml     feature coverage against features_train.yaml,
@@ -340,6 +345,113 @@ def parse_evac_curve(path: Path) -> list[tuple[float, float, float]]:
     return out
 
 
+#: How many equally spaced fractions the curve is reduced to. 50 gives an
+#: rms reconstruction error of 5,6 s against a Monte Carlo spread of
+#: 31 to 61 s between runs of one scenario -- see this module's notes.
+DEFAULT_CURVE_POINTS = 50
+
+
+def quantile_times(curve: list[tuple[float, float, float]],
+                   n_points: int = DEFAULT_CURVE_POINTS
+                   ) -> list[tuple[float, float]]:
+    """(fraction, time) at which each fraction of occupants has left.
+
+    The inverse of the evacuation curve, sampled on a fixed fraction
+    grid. The plateau of the curve is the denominator -- the number who
+    actually left -- so the last point is the time the last of them got
+    out, which is RSET.
+
+    Returns an empty list for a curve nobody appears on.
+    """
+    if n_points < 1:
+        raise DatasetError(f"n_points must be at least 1, got {n_points}")
+    if not curve:
+        return []
+    times = [t for t, _, _ in curve]
+    # The solver's counter can only rise; enforce it, so a hiccup in the
+    # output cannot make the inverse non-monotone.
+    exited, running = [], 0.0
+    for _, e, _ in curve:
+        running = max(running, e if math.isfinite(e) else running)
+        exited.append(running)
+    total = exited[-1]
+    if total <= 0:
+        return []
+
+    # Trim the flat tail: once everyone is out the curve carries nothing,
+    # and leaving it in would put the last quantile at the end of the
+    # simulation rather than at the last exit.
+    end = next(i for i, e in enumerate(exited) if e >= total)
+    times, exited = times[:end + 1], exited[:end + 1]
+
+    out = []
+    for k in range(1, n_points + 1):
+        target = total * k / n_points
+        # Linear interpolation on the step curve; both arrays are sorted.
+        t = times[-1]
+        for i in range(1, len(exited)):
+            if exited[i] >= target:
+                lo_e, hi_e = exited[i - 1], exited[i]
+                lo_t, hi_t = times[i - 1], times[i]
+                t = (lo_t if hi_e == lo_e else
+                     lo_t + (hi_t - lo_t) * (target - lo_e) / (hi_e - lo_e))
+                break
+        out.append((k / n_points, t))
+    return out
+
+
+def time_at_fraction(curve: list[tuple[float, float, float]],
+                     fraction: float) -> float:
+    """Time at which `fraction` of the occupants have left.
+
+    Separate from quantile_times because the interpretable scalars are
+    not tied to the grid: with 50 points the grid holds 0,94 and 0,96 but
+    NOT 0,95, so picking a fraction off the grid returned nan for every
+    row -- silently, which is the worst way for a dataset column to be
+    wrong. This interpolates from the curve instead, so the scalars stay
+    the same whatever --curve-points is set to.
+    """
+    qs = quantile_times(curve, n_points=1000)
+    if not qs:
+        return math.nan
+    fracs = [f for f, _ in qs]
+    times = [t for _, t in qs]
+    if fraction <= fracs[0]:
+        return times[0]
+    for i in range(1, len(fracs)):
+        if fracs[i] >= fraction:
+            f0, f1 = fracs[i - 1], fracs[i]
+            t0, t1 = times[i - 1], times[i]
+            return (t0 if f1 == f0 else
+                    t0 + (t1 - t0) * (fraction - f0) / (f1 - f0))
+    return times[-1]
+
+
+def aggregate_quantiles(rows: list[dict]) -> list[dict]:
+    """Average the quantile times over the runs of each scenario.
+
+    One run is one Monte Carlo draw, so the scenario mean is the level a
+    surrogate should predict; the spread across runs is reported beside it
+    rather than thrown away. Censored runs are already filtered out by the
+    caller -- their curve ends early and would bias the tail low.
+    """
+    per: dict[tuple[str, float], list[float]] = {}
+    for r in rows:
+        per.setdefault((r["Scenario"], r["Fraction"]), []).append(r["Time"])
+    out = []
+    for (scen, frac), vals in sorted(per.items()):
+        out.append({
+            "Scenario": scen,
+            "Fraction": frac,
+            "TimeMean": statistics.fmean(vals),
+            "TimeStd": statistics.pstdev(vals) if len(vals) > 1 else 0.0,
+            "TimeMin": min(vals),
+            "TimeMax": max(vals),
+            "Runs": len(vals),
+        })
+    return out
+
+
 # ----------------------------------------------------------------------
 # per-run assembly
 # ----------------------------------------------------------------------
@@ -594,6 +706,11 @@ def build_parser():
     parser.add_argument("--n-runs", type=int, default=None,
                         help="ocekavany pocet behu na scenar; odchylky se "
                              "hlasi, nic se nezahazuje")
+    parser.add_argument("--curve-points", type=int, default=None,
+                        help="na kolik pevnych podilu se redukuje "
+                             "evakuacni krivka; vychozi "
+                             f"{DEFAULT_CURVE_POINTS}, mereno jako "
+                             "dostatecne proti Monte Carlo rozptylu")
     parser.add_argument("--profiles", type=Path, default=None,
                         help="occupant_profiles.yaml; urcuje, ktere profily "
                              "jsou parkovane a jak se skladaji Ratio*")
@@ -610,6 +727,7 @@ def main(argv=None) -> int:
     out_dir = args.out_dir or Path(paths["data"]["processed"])
     cfg_dir = Path(__file__).resolve().parent / "config"
     prof_path = args.profiles or cfg_dir / "occupant_profiles.yaml"
+    n_points = args.curve_points or DEFAULT_CURVE_POINTS
 
     manifest_csv = campaign / "scenarios.csv"
     if not manifest_csv.is_file():
@@ -629,7 +747,7 @@ def main(argv=None) -> int:
         raise DatasetError(
             f"v {campaign} nejsou zadne behy; spustte campaign_runner.py")
 
-    rows, curves, door_rows = [], [], []
+    rows, curves, door_rows, quantiles = [], [], [], []
     skipped = 0
     for model in models:
         row = extract_run(model, groups, parked_profiles, delays)
@@ -643,9 +761,29 @@ def main(argv=None) -> int:
                            scen, row["Run"])
             skipped += 1
             continue
-        for t, exited, remaining in row.pop("_curve"):
+        raw = row.pop("_curve")
+        for t, exited, remaining in raw:
             curves.append({"Scenario": scen, "Run": row["Run"], "Time": t,
                            "Exited": exited, "Remaining": remaining})
+        qs = quantile_times(raw, n_points)
+        for frac, t in qs:
+            quantiles.append({"Scenario": scen, "Run": row["Run"],
+                              "Fraction": frac, "Time": t,
+                              "RunValid": row.get("RunValid", True)})
+        # A few interpretable times ride along in the main table so they
+        # need no join: half out, and the two points either side of the
+        # straggler tail. Interpolated from the curve, NOT picked off the
+        # quantile grid -- 0,95 is not on a 50-point grid at all.
+        for frac in (0.5, 0.9, 0.95):
+            row[f"TimeQ{int(frac * 100)}"] = time_at_fraction(raw, frac)
+        if qs and math.isfinite(row.get("RSET", math.nan)):
+            # The last quantile is by construction the last exit, so it
+            # must agree with RSET; a mismatch means the curve and the
+            # summary describe different populations.
+            if abs(qs[-1][1] - row["RSET"]) > 2.0:
+                logger.warning(
+                    "%s/%s: posledni kvantil krivky %.1f s se lisi od RSET "
+                    "%.1f s", scen, row["Run"], qs[-1][1], row["RSET"])
         for dr in row.pop("_doors"):
             door_rows.append({
                 "Scenario": scen, "Run": row["Run"], **dr,
@@ -689,8 +827,21 @@ def main(argv=None) -> int:
     ds.to_parquet(ds_path, index=False)
     curve_path = out_dir / "evac_curves.parquet"
     doors_path = out_dir / "exit_usage.parquet"
+    quant_path = out_dir / "curve_quantiles.parquet"
+    target_path = out_dir / "curve_targets.parquet"
     curve_df.to_parquet(curve_path, index=False)
     doors_df.to_parquet(doors_path, index=False)
+    quant_df = pd.DataFrame(quantiles)
+    quant_df.to_parquet(quant_path, index=False)
+    # Only uncensored runs feed the scenario average: a stuck occupant
+    # ends the curve early, which would read as a faster evacuation.
+    valid = [q for q in quantiles if q.get("RunValid", True)]
+    dropped = len(quantiles) - len(valid)
+    if dropped:
+        logger.warning("z prumeru vynechano %d kvantilovych bodu z "
+                       "cenzorovanych behu", dropped)
+    target_df = pd.DataFrame(aggregate_quantiles(valid))
+    target_df.to_parquet(target_path, index=False)
 
     cov = feature_coverage(features_cfg, set(ds.columns))
     numeric = ds.select_dtypes("number")
@@ -716,7 +867,11 @@ def main(argv=None) -> int:
         "observed_ranges": {
             c: [float(numeric[c].min()), float(numeric[c].max())]
             for c in numeric.columns if numeric[c].notna().any()},
-        "targets": {"rset": "RSET", "evac_curve": str(curve_path.name),
+        "curve_points": int(n_points),
+        "targets": {"rset": "RSET",
+                    "evac_curve_raw": str(curve_path.name),
+                    "evac_curve_quantiles": str(quant_path.name),
+                    "evac_curve_target": str(target_path.name),
                     "exit_proportion": str(doors_path.name)},
     }
     man_path = out_dir / Path(paths["data"]["dataset_manifest"]).name
@@ -727,6 +882,11 @@ def main(argv=None) -> int:
     logger.info("dataset:  %s  (%d radku x %d sloupcu)",
                 ds_path, len(ds), len(ds.columns))
     logger.info("krivky:   %s  (%d bodu)", curve_path, len(curve_df))
+    logger.info("kvantily: %s  (%d bodu, %d na beh)", quant_path,
+                len(quant_df), n_points)
+    logger.info("cil:      %s  (%d radku = %d scenaru x %d podilu)",
+                target_path, len(target_df),
+                len(target_df) // max(n_points, 1), n_points)
     logger.info("dvere:    %s  (%d radku)", doors_path, len(doors_df))
     logger.info("manifest: %s", man_path)
     logger.info("features: %d v datasetu, %d dopocita 03_Build, %d chybi",

@@ -726,9 +726,44 @@ targets:
     unit: "s"
     script: 04_Train_RSET.py
   evac_curve:
-    unit: "persons(t)"
+    unit: "s pri danem podilu"
     script: 05_Train_EvacCurve.py
-    note: "Zdroj: s_doors.csv - time-series pruchodu per dvere."
+    # Krivka se NEPREDIKUJE cela. Redukuje se na 50 PEVNYCH PODILU, tedy
+    # predikuje se CAS, kdy vystoupilo 2, 4, ... 100 % osob - inverzni
+    # krivka, ne Exited(t).
+    #
+    # Proc podily a ne casy: RSET se pohybuje 364 az 1182 s uz na
+    # zmerenych 84 bezich (3,25x). Na pevne casove mrizce proto v prumeru
+    # 49 % vystupu, a u nejkratsiho behu 70 %, lezi na platu a nesou
+    # konstantu N. Podilova mrizka ma pevnou delku bez ohledu na dobu
+    # evakuace a jeji posledni bod JE RSET, takze se model krivky
+    # a model RSET nemohou rozejit (overeno: max rozdil 0,225 s).
+    #
+    # Proc 50: rekonstrukce plne krivky z 50 bodu ma rms chybu casu
+    # 5,6 s a nejvys 1,9 % chybne zarazenych osob, zatimco Monte Carlo
+    # rozptyl mezi behy JEDNOHO scenare je sd 31 az 61 s. Diskretizace
+    # tedy pridava asi desetinu sumu, ktery model beztak predpovedet
+    # nemuze. 100 bodu chybu pulí, coz je uz pod tou urovni.
+    #
+    # ZNAME OMEZENI: chyba se koncentruje do ohonu. Pasmo 0,95-1,00 ma
+    # prumer 5,1 s proti 0,8-2,8 s jinde, v maximu 147 s, protoze
+    # poslednich 5 % osob zabere 9,8 % RSET (v extremu 30,5 %). Je to
+    # jeden opozdilec, ne chyba vzorkovani - zhusteni mrizky k jednicce
+    # (56 bodu) srazi maximum jen na 108 s.
+    #
+    # Cil je na urovni SCENARE, ne behu: jeden beh je jeden Monte Carlo
+    # tah, takze per-beh cil by znamenal predikovat sum. Cenzorovane behy
+    # (RunValid False) se do prumeru neberou, jejich krivka konci driv.
+    #
+    # Trenovat PRIRUSTKY, ne absolutni casy - monotonie pak plati
+    # konstrukcne. Predikovana krivka, ktera jde zpatky, je
+    # v bezpecnostni aplikaci neobhajitelna.
+    #
+    # Co NEFUNGUJE jako zkratka: normalizace tvaru pres RSET. Merenim se
+    # tvar nesesype - pri t/RSET 0,5 je venku mezi 9,9 a 55,5 % osob
+    # (sd 0,110) - takze tvar se musi ucit, nestaci meritko.
+    n_points: 50
+    source_raw: "doors.csv, sloupce Time a Exited (Total)"
   exit_proportion:
     unit: "-"
     script: 06_Train_ExitProp.py
