@@ -41,6 +41,25 @@
 # Podretezec, kterym se rozhrani hledaji (prefix i pripona).
 interface_token: PRECHOD
 
+# ============================================================
+# SEMANTIKA MODULU
+# ============================================================
+# role a travel_class rikaji sampleru, co modul JE. Bez nich by musel
+# skladbu hadat z nazvu, coz je presne ta vazba, kterou jsme rozhranim
+# _front/_back rusili.
+#
+#   role: head          celo s kabinou, vede soupravu (front: null)
+#         tail          zrcadlene celo, uzavira soupravu (rear: null)
+#         intermediate  mezivuz s sedadly
+#         catering      jidelni vuz
+#         prm           vuz pro osoby se snizenou pohyblivosti
+#   travel_class: 1 nebo 2
+#
+# role se pri cteni krizove kontroluje proti front/rear: head nesmi mit
+# predni rozhrani a tail zadni, jinak by souprava koncila otevrenym
+# prechodem.
+# ============================================================
+
 modules:
 
   # --------------------------------------------------------
@@ -53,18 +72,24 @@ modules:
 
   celo_2:
     path: 02_model/ICE3neo/ICE3neo_celo_2/ICE3neo_celo_2.txt
+    role: head
+    travel_class: 2
     front: null                                  # celo s kabinou, nelze pripojit
     rear: PRECHOD_ICE3neo_2trida_celo_back
     note: "Celni vuz 2. tridy, 51 sedadel. Vede soupravu."
 
   standard_2:
     path: 02_model/ICE3neo/ICE3neo_standard_2/ICE3neo_standard_2.txt
+    role: intermediate
+    travel_class: 2
     front: PRECHOD_ICE3neo_2trida_standard_front
     rear: PRECHOD_ICE3neo_2trida_standard_back
     note: "Mezivuz 2. tridy, 76 sedadel, dvoje dvere k lavce."
 
   gastro_2:
     path: 02_model/ICE3neo/ICE3neo_gastro_2/ICE3neo_gastro_2.txt
+    role: catering
+    travel_class: 2
     front: PRECHOD_ICE3neo_2trida_standard_front
     rear: PRECHOD_ICE3neo_2trida_gastro_back
     note: >
@@ -74,6 +99,8 @@ modules:
 
   oospo_2:
     path: 02_model/ICE3neo/ICE3neo_oospo_2/ICE3neo_oospo_2.txt
+    role: prm
+    travel_class: 2
     front: PRECHOD_ICE3neo_2trida_gastro_front
     rear: PRECHOD_ICE3neo_2trida_gastro_back
     note: >
@@ -84,6 +111,8 @@ modules:
 
   back_2:
     path: 02_model/ICE3neo/ICE3neo_back_2/ICE3neo_back_2.txt
+    role: tail
+    travel_class: 2
     front: PRECHOD_ICE3neo_2trida_back_front
     rear: null                                   # zrcadlene celo, uzavira soupravu
     note: >
@@ -104,12 +133,16 @@ modules:
 
   celo_1:
     path: 02_model/ICE3neo/ICE3neo_celo_1/ICE3neo_celo_1.txt
+    role: head
+    travel_class: 1
     front: null                                  # celo s kabinou
     rear: PRECHOD_ICE3neo_1trida_celo_back
     note: "Celni vuz 1. tridy, 45 sedadel, jedny dvere k lavce."
 
   standard_1:
     path: 02_model/ICE3neo/ICE3neo_standard_1/ICE3neo_standard_1.txt
+    role: intermediate
+    travel_class: 1
     front: PRECHOD_ICE3neo_1trida_standard_front
     rear: PRECHOD_ICE3neo_1trida_standard_back
     note: >
@@ -121,6 +154,8 @@ modules:
 
   back_1:
     path: 02_model/ICE3neo/ICE3neo_back_1/ICE3neo_back_1.txt
+    role: tail
+    travel_class: 1
     front: PRECHOD_ICE3neo_1trida_back_front
     rear: null                                   # zrcadlene celo
     note: "Zrcadleny celni vuz 1. tridy, 45 sedadel. Uzavira soupravu."

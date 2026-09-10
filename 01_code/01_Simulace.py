@@ -194,6 +194,9 @@ def load_campaign(path: Path) -> dict:
         "p_one_blocked": float(exits.get("p_one_blocked", 0.3)),
         "occ_min_factor": float(occ.get("min_factor", 0.2)),
         "occ_dispersion": float(occ.get("dispersion", 60.0)),
+        # Skladba soupravy. Prazdny slovnik = vychozi hodnoty
+        # sample_consist, tedy jedna jidelni a jedna oospo na jednotku.
+        "composition": cfg.get("composition") or {},
     }
 
 
@@ -303,32 +306,130 @@ def draw(rng: np.random.Generator, lo: float, hi: float, dist: str,
     return float(rng.uniform(lo, hi))
 
 
-def sample_consist(rng: np.random.Generator, catalogue: dict,
-                   min_wagons: int, max_wagons: int) -> list[str]:
-    """Draw a consist: leading wagon, middles, then a wagon that ends the train.
+def module_roles(catalogue: dict) -> dict[str, list[str]]:
+    """Group module kinds by their declared role, checking consistency.
 
-    Composition is constrained by the catalogue's declared interfaces rather
-    than by names: only a module with no front interface can lead, and only
-    one with no rear interface can close the train without leaving an open
-    gangway that occupants would evacuate through.
+    The role is cross-checked against the interfaces: a head must have no
+    front interface and a tail no rear one, or the assembler would leave
+    an open gangway at the end of the train.
     """
-    heads = [k for k, v in catalogue.items() if v.get("front") in (None, "none")]
-    tails = [k for k, v in catalogue.items() if v.get("rear") in (None, "none")]
-    middles = [k for k in catalogue if k not in heads and k not in tails]
-    if not heads or not tails:
-        raise AssemblyError(
-            "Catalogue needs at least one module without a front interface "
-            "(to lead) and one without a rear interface (to close the train)."
-        )
+    by_role: dict[str, list[str]] = {}
+    for kind, spec in catalogue.items():
+        role = spec.get("role")
+        if not role:
+            raise AssemblyError(
+                f"module {kind!r} has no role in the catalogue; the sampler "
+                f"needs it to build a realistic formation")
+        if role == "head" and spec.get("front") not in (None, "none"):
+            raise AssemblyError(f"module {kind!r} is declared head but has "
+                                f"a front interface")
+        if role == "tail" and spec.get("rear") not in (None, "none"):
+            raise AssemblyError(f"module {kind!r} is declared tail but has "
+                                f"a rear interface")
+        by_role.setdefault(role, []).append(kind)
+    for role in ("head", "tail", "intermediate"):
+        if role not in by_role:
+            raise AssemblyError(f"catalogue has no module with role {role!r}")
+    return by_role
+
+
+def sample_consist(rng: np.random.Generator, catalogue: dict,
+                   min_wagons: int, max_wagons: int,
+                   composition: dict | None = None) -> list[str]:
+    """Draw a consist shaped like a real unit.
+
+    Counts follow the formation -- one catering car and one PRM car per
+    unit, first class contiguous at one end, a cab car at both ends. What
+    the formation does not fix is sampled: which end carries first class
+    (a unit couples either way round) and where in the second-class block
+    the PRM car sits.
+
+    Intermediate slots are filled in the order PRM, catering, first class,
+    plain second class, so a consist too short to hold everything keeps
+    the wheelchair spaces rather than the bistro.
+    """
+    comp = composition or {}
+    unit = int(comp.get("unit_wagons", 8))
+    n_catering = int(comp.get("catering_per_unit", 1))
+    n_prm = int(comp.get("prm_per_unit", 1))
+    n_first = int(comp.get("first_class_intermediate_per_unit", 1))
+    p_first_leading = float(comp.get("p_first_class_leading", 0.5))
+
+    roles = module_roles(catalogue)
+    by_class = lambda role, cls: [
+        k for k in roles.get(role, [])
+        if int(catalogue[k].get("travel_class", 2)) == cls]
 
     n = int(rng.integers(min_wagons, max_wagons + 1))
-    consist = [heads[int(rng.integers(len(heads)))]]
-    for _ in range(max(0, n - 2)):
-        pool = middles or [k for k in catalogue if k not in heads]
-        consist.append(pool[int(rng.integers(len(pool)))])
-    if n >= 2:
-        consist.append(tails[int(rng.integers(len(tails)))])
-    return consist
+    units = max(1, -(-n // unit))          # ceil: a 16-car train is two
+
+    first_leading = rng.random() < p_first_leading
+    heads = by_class("head", 1 if first_leading else 2)
+    tails = by_class("tail", 2 if first_leading else 1)
+    if not heads or not tails:
+        # No first class in the catalogue for that end; fall back to any.
+        heads = heads or roles["head"]
+        tails = tails or roles["tail"]
+    head = heads[int(rng.integers(len(heads)))]
+    tail = tails[int(rng.integers(len(tails)))]
+
+    slots = max(0, n - 2)
+    prm = by_class("prm", 2) or roles.get("prm", [])
+    catering = by_class("catering", 2) or roles.get("catering", [])
+    first_mid = by_class("intermediate", 1)
+    second_mid = by_class("intermediate", 2) or roles["intermediate"]
+
+    # Priority order, capped by the slots actually available.
+    want: list[tuple[list[str], int]] = [
+        (prm, n_prm * units),
+        (catering, n_catering * units),
+        (first_mid, n_first * units),
+    ]
+    picked: dict[str, list[str]] = {"prm": [], "catering": [], "first": []}
+    for (pool, count), key in zip(want, ("prm", "catering", "first")):
+        if not pool:
+            continue
+        take = min(count, slots - sum(len(v) for v in picked.values()))
+        for _ in range(max(0, take)):
+            picked[key].append(pool[int(rng.integers(len(pool)))])
+
+    rest = slots - sum(len(v) for v in picked.values())
+    plain = [second_mid[int(rng.integers(len(second_mid)))]
+             for _ in range(max(0, rest))]
+
+    # First class sits against its own end. The catering and PRM cars are
+    # SPREAD through the second-class block rather than piled together: at
+    # 16 wagons the counts double, and two bistros standing next to each
+    # other is not a formation anyone runs. Each special car gets its own
+    # segment of the block and a random position inside it, which keeps
+    # them apart while leaving the position itself drawn.
+    # Interleave the types, then drop each special into a DISTINCT gap
+    # between plain cars: one special per gap makes two of them adjacent
+    # impossible, which piling them in order did not (measured 36,6 % of
+    # consists had two identical special cars side by side). With more
+    # specials than gaps -- a very short consist -- adjacency is
+    # unavoidable and they simply queue up.
+    specials: list[str] = []
+    cat_q, prm_q = list(picked["catering"]), list(picked["prm"])
+    while cat_q or prm_q:
+        if cat_q:
+            specials.append(cat_q.pop(0))
+        if prm_q:
+            specials.append(prm_q.pop(0))
+    body = list(plain)
+    if specials:
+        gaps = len(body) + 1
+        if len(specials) <= gaps:
+            at = sorted(rng.choice(gaps, size=len(specials), replace=False),
+                        reverse=True)
+            for pos, mod in zip(at, reversed(specials)):
+                body.insert(int(pos), mod)
+        else:
+            body.extend(specials)
+    middles = list(picked["first"]) + body
+    if not first_leading:
+        middles.reverse()
+    return [head, *middles, tail]
 
 
 def build_parser():
@@ -464,7 +565,8 @@ def main(argv=None) -> int:
         drawn = {name: draw(param_rng, lo, hi, dist, expo)
                  for name, (lo, hi, dist, expo) in ranges.items()}
         consist = sample_consist(consist_rng, catalogue,
-                                 camp["min_wagons"], camp["max_wagons"])
+                                 camp["min_wagons"], camp["max_wagons"],
+                                 camp["composition"])
 
         params = WalkwayParams(**{**base_params.__dict__})
         for name, field in WALKWAY_VARS.items():

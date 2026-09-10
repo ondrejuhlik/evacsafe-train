@@ -156,3 +156,40 @@ occupancy:
 # Prvni kampan je proto test pipeline, ne trenovaci data: cast features,
 # ktere maji nest fyziku populace, jsou zatim konstanty.
 # ------------------------------------------------------------
+
+# ============================================================
+# SKLADBA SOUPRAVY - podle skutecne jednotky
+# ============================================================
+# Uniformni vyber strednich vozu vyrabel soupravy, ktere zadny provozovatel
+# nema: MERENO na 20000 tazich 3,75 jidelnich vozu na soupravu v prumeru,
+# maximum 13, a 90 % osmivozovych tahu melo vic nez jeden. Pocty nize
+# vychazeji z formace ICE3neo, ne z uvahy.
+composition:
+  # Delka jedne jednotky. Pocty se skaluji po celych jednotkach, takze
+  # sestnactivozova souprava je dvojita trakce a ma vse dvakrat.
+  unit_wagons: 8
+
+  # ICE3neo ma jeden bistro vuz na jednotku.
+  catering_per_unit: 1
+
+  # TSI PRM (EU 1300/2014) zada prostory pro invalidni voziky; jednotka
+  # ma jeden takovy vuz.
+  prm_per_unit: 1
+
+  # 1. trida drzi JEDEN konec soupravy, ne rozeseta mezi 2. tridou.
+  # celo_1 (45 sedadel) + jeden standard_1 (54) = 99 mist proti ~100
+  # v realne jednotce se 439 sedadly.
+  first_class_intermediate_per_unit: 1
+
+  # Ktery konec nese 1. tridu. Jednotka se spojuje v obou orientacich,
+  # takze je to tataz souprava videna z druhe strany - a meni to polohu
+  # 1. tridy vuci vychodum, coz dataset ma videt oboje.
+  p_first_class_leading: 0.5
+
+  # CO SE NESAMPLUJE Z FORMACE, ale zamerne nahodne: POZICE vozu oospo
+  # ve druhotridnim bloku. TSI PRM rika, ze prostory pro voziky maji
+  # existovat a byt dostupne, ne ktery vuz v poradi je nese, a zadny
+  # zdroj ji zde nefixuje. Kratsi souprava nez jednotka se plni v poradi
+  # oospo, jidelni, 1. trida, 2. trida - trivozova souprava je tedy
+  # celo + oospo + zaverecny vuz, protoze prostor pro voziky je
+  # pozadavek, bistro ne.
