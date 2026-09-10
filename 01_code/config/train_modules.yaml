@@ -43,118 +43,73 @@ interface_token: PRECHOD
 
 modules:
 
-  celo:
-    path: 02_model/ICE3neo/ICE3neo_celo_2/ICE3neo_celo.txt
-    front: null                                        # ciheln vozu, nelze pripojit
-    rear: PRECHOD_ICE3neo_2trida_celo
+  # --------------------------------------------------------
+  # 2. TRIDA - vsechny moduly overene, nacitaji se bez chyby
+  # --------------------------------------------------------
+  # Rozhrani nesou od 2026-09-10 POZICNI koncovky _front a _back, takze
+  # modul uz nekoduje sveho souseda a soupravu lze skladat v libovolnem
+  # poradi vcetne opakovanych vozu. Spoj se paruje podle geometrie (verty
+  # se radi podle y), jmena se mezi sousedy shodovat nemusi.
+
+  celo_2:
+    path: 02_model/ICE3neo/ICE3neo_celo_2/ICE3neo_celo_2.txt
+    front: null                                  # celo s kabinou, nelze pripojit
+    rear: PRECHOD_ICE3neo_2trida_celo_back
+    note: "Celni vuz 2. tridy, 51 sedadel. Vede soupravu."
+
+  standard_2:
+    path: 02_model/ICE3neo/ICE3neo_standard_2/ICE3neo_standard_2.txt
+    front: PRECHOD_ICE3neo_2trida_standard_front
+    rear: PRECHOD_ICE3neo_2trida_standard_back
+    note: "Mezivuz 2. tridy, 76 sedadel, dvoje dvere k lavce."
+
+  gastro_2:
+    path: 02_model/ICE3neo/ICE3neo_gastro_2/ICE3neo_gastro_2.txt
+    front: PRECHOD_ICE3neo_2trida_standard_front
+    rear: PRECHOD_ICE3neo_2trida_gastro_back
     note: >
-      Celni vuz. Predni rovina (x = -22,745) je celo s kabinou, ne
-      rozhrani; ma sice take dva verty, ale nejde o aperturu.
+      Jidelni vuz, 39 sedadel. Ulicka 1,60 m proti 0,53 m v ostatnich
+      vozech, takze sirka ulicky soupravy se hybe s tim, kolik jich
+      skladba obsahuje.
 
-  standard:
-    path: 02_model/ICE3neo/ICE3neo_standard_2/ICE3neo_standard.txt
-    front: PRECHOD_ICE3neo_2trida_celo
-    rear: PRECHOD_ICE3neo_2trida_standard
-
-  # standard_v2 ZRUSEN: geometrie s modelovanou ulickou byla prevedena
-  # NA MISTO do vsech ctyr modulu, takze varianta v1 uz neexistuje a
-  # samostatny zapis nema co ukazovat. Cisla nize jsou merena na te
-  # docasne dvojici a zaznamenana jako podklad rozhodnuti.
-
-  # ----------------------------------------------------------
-  # MERENI v1 vs v2 - NENI TO OPRAVA CHYBY, JE TO ZMENA MODELU
-  # ----------------------------------------------------------
-  # RSET pri teze delce soupravy, jinak shodne nastaveni:
-  #
-  #   souprava    osob   v1 RSET   v2 RSET   rozdil   v2 solver
-  #   3 vagony     167     424,7     429,1    +1,0 %      +2 %
-  #   5 vagonu     319     535,3     493,6    -7,8 %      +9 %
-  #   10 vagonu    699     514,4     686,3   +33,4 %     +23 %
-  #
-  # Naklady jsou naopak male. Pri 16 vagonech:
-  #   v1  214 nodu,  137 dveri, txt 1042 kB
-  #   v2 1306 nodu,  683 dveri, txt 1199 kB
-  # integrity_check prosel pri 3, 5 i 10 vagonech, generickie nazvy
-  # Room489 a Door42 se mezi instancemi nekoliduji.
-  #
-  # PROC PRESTO PREVEST: v1 dela z interieru vozu jednu otevrenou
-  # mistnost 2,79 m sirokou, ve ktere se 699 lidi rozprostre zpusobem,
-  # jakym se ve skutecnem vozu rozprostrit NEMOHOU. Realna ulicka je
-  # 53 cm a lide v ni jdou za sebou. Tech +33 % u desetivagonove
-  # soupravy je proto pravdepodobne REALISTICTEJSI odpoved, kterou v1
-  # nedokazala dat. Artefakt s prostupovanim je proti tomu vedlejsi,
-  # ten delal do 1 %.
-  #
-  # DVE PODMINKY:
-  #   1) Trenovaci data musi byt z JEDNE varianty. Michat v1 a v2 by
-  #      vneslo do datasetu 33procentni signal nekorelovany s zadnou
-  #      feature - to je horsi nez mene realisticka geometrie.
-  #   2) Obracene znamenko u 5 vagonu neni vysvetlene. Nemonotonni je
-  #      i v1 sama (535,3 s pri 5 vagonech proti 514,4 pri 10), protoze
-  #      s delsi soupravou se meni poloha vuci exitum a tim ujita draha,
-  #      ktera RSET dominuje. Do srovnani pres delky se tedy micha druhy
-  #      efekt; platne je jen v1 vs v2 pri teze delce, a i tam rozdil
-  #      znamenko meni. Ze tri bodu to neurcim.
-  #      TODO: pred generovanim datasetu prozenout sweep pres delky
-  #      souprav a obsazenost. Solver je deterministicky, takze variovat
-  #      scenarem, ne seedem. Kdyby byl rozdil nestabilni i v ramci teze
-  #      delky, ma v2 vlastni problem - lepe zjistit na 20 bezich nez na
-  #      celem datasetu.
-  #
-  # v2 zaroven udelala z geomdiameter VLIVNY parametr, viz
-  # occupant_profiles.yaml. V v1 byl pri 6 % podilu sirokych profilu
-  # prakticky bez vlivu.
-  # ----------------------------------------------------------
-
-  gastro:
-    path: 02_model/ICE3neo/ICE3neo_gastro_2/ICE3neo_gastro.txt
-    front: PRECHOD_ICE3neo_2trida_standard
-    rear: ICE3neo_2trida_gastro_PRECHOD
-
-  oospo:
-    path: 02_model/ICE3neo/ICE3neo_oospo_2/ICE3neo_oospo.txt
-    front: ICE3neo_2trida_gastro_PRECHOD
-    rear: null
+  oospo_2:
+    path: 02_model/ICE3neo/ICE3neo_oospo_2/ICE3neo_oospo_2.txt
+    front: PRECHOD_ICE3neo_2trida_gastro_front
+    rear: PRECHOD_ICE3neo_2trida_gastro_back
     note: >
-      Vuz pro osoby se snizenou pohyblivosti. Nese navic occshape
-      "Default Wheelchair" a druhy profil OOSPO - proto se tabulky
-      [occshapes] a [profiles] pri skladani sjednocuji.
+      Vuz pro osoby se snizenou pohyblivosti, 40 sedadel. Nese navic
+      occshape "Default Wheelchair" a profil OOSPO, proto se tabulky
+      [occshapes] a [profiles] pri skladani sjednocuji. Zadni rozhrani
+      pribylo 2026-09-10 (dosud koncilo soupravu).
 
-# ------------------------------------------------------------
-# Po prejmenovani bude cely blok vypadat takto:
-#
-#   celo:      {path: ..., front: null,          rear: PRECHOD_ZAD}
-#   standard:  {path: ..., front: PRECHOD_PRED,  rear: PRECHOD_ZAD}
-#   gastro:    {path: ..., front: PRECHOD_PRED,  rear: PRECHOD_ZAD}
-#   oospo:     {path: ..., front: PRECHOD_PRED,  rear: PRECHOD_ZAD}
-#
-# ...a --consist celo,standard,standard,standard,gastro,oospo zacne
-# fungovat bez dalsich uprav.
-# ------------------------------------------------------------
+  back_2:
+    path: 02_model/ICE3neo/ICE3neo_back_2/ICE3neo_back_2.txt
+    front: PRECHOD_ICE3neo_2trida_back_front
+    rear: null                                   # zrcadlene celo, uzavira soupravu
+    note: >
+      Zrcadleny celni vuz 2. tridy, 51 sedadel. Diky nemu ma souprava
+      kabinu na obou koncich, jak ji ma skutecna jednotka, a sampler ma
+      opet cim soupravu uzavrit - to zadny jiny modul po pridani zadniho
+      rozhrani do oospo neumel.
 
-# ============================================================
-# Lavka - NENI seriovy vuz
-# ============================================================
-# Bezi PARALELNE vedle soupravy: z = 0,5 (vozy maji podlahu 1,5),
-# vlastni pas y = [1,068; 2,268], ktery zacina presne tam, kde vozy
-# konci (y_max ~ 1,068). Nema tedy zadne rozhrani PRECHOD.
-#
-# Pripojeni: vozy uz maji nastupni dvere ("..._up_..._door") vcetne
-# ramp z 1,5 na 0,5, ale visi na exterieru - v [doors] maji jako
-# druhou mistnost "-". Napojeni znamena jen doplnit odkaz na
-# mistnost LAVKA; zadna geometrie se negeneruje.
-#
-# Dvere "..._down..." zustavaji nezapojene zamerne - vedou na uroven
-# kolejiste a [events] je v tomto scenari zavira (close_door).
-#
-# Lavka se v x NEPOSOUVA. Jeji souradnice jsou absolutni podel tunelu
-# a jeji delka (800 m) i pozice EXIT1 uvnitr (x ~ 231, sirka 3,0 m)
-# jsou vlastnosti infrastruktury, ne soupravy. Vzdalenost k vychodu
-# je tim padem feature DistToStation, ne konstanta odvozena z delky
-# vlaku.
+  # --------------------------------------------------------
+  # 1. TRIDA - NEZAREGISTROVANO, moduly se zatim nenactou
+  # --------------------------------------------------------
+  # celo_1 (45 sedadel), standard_1 (54), back_1 (45) obsahuji v exportu
+  # room Room578: x od -16,8 do 37,0 m, sirka 13,43 m, tedy kus okolniho
+  # prostoru z celovlakoveho modelu. Krajni rovina x tim neni konec vozu,
+  # takze assembler hleda aperturu 0,77 m na rovine x=37,0 a najde tam
+  # 13,43 m:
+  #   "Aperture on x=37.0000 spans 13.4322 m but the PRECHOD door
+  #    declares 0.7700 m."
+  # Rozhrani i sedadla jsou v nich pritom v poradku. standard_1 navic nema
+  # dvere odpovidajici vzoru connect_doors '_up_.*door$' - ma
+  # ICE3neo_1trida_standard_door, tedy bez '_up_', takze by se s lavkou
+  # nespojil. Az obe veci zmizi, pridat sem zapisy podle vzoru vyse.
+
 walkway:
   lavka:
-    path: 02_model/ICE3neo/ICE3neo_lavka_2/ICE3neo_lavka.txt
+    path: 02_model/ICE3neo/ICE3neo_lavka/ICE3neo_lavka.txt
     room: LAVKA
     connect_doors: '_up_.*door$'
 
