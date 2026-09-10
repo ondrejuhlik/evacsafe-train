@@ -93,19 +93,37 @@ modules:
       rozhrani do oospo neumel.
 
   # --------------------------------------------------------
-  # 1. TRIDA - NEZAREGISTROVANO, moduly se zatim nenactou
+  # 1. TRIDA - zaregistrovano 2026-09-10
   # --------------------------------------------------------
-  # celo_1 (45 sedadel), standard_1 (54), back_1 (45) obsahuji v exportu
-  # room Room578: x od -16,8 do 37,0 m, sirka 13,43 m, tedy kus okolniho
-  # prostoru z celovlakoveho modelu. Krajni rovina x tim neni konec vozu,
-  # takze assembler hleda aperturu 0,77 m na rovine x=37,0 a najde tam
-  # 13,43 m:
-  #   "Aperture on x=37.0000 spans 13.4322 m but the PRECHOD door
-  #    declares 0.7700 m."
-  # Rozhrani i sedadla jsou v nich pritom v poradku. standard_1 navic nema
-  # dvere odpovidajici vzoru connect_doors '_up_.*door$' - ma
-  # ICE3neo_1trida_standard_door, tedy bez '_up_', takze by se s lavkou
-  # nespojil. Az obe veci zmizi, pridat sem zapisy podle vzoru vyse.
+  # Exporty zpocatku nesly room siroky 13,43 m, ktery zasahoval do
+  # x = 37,0 m, tedy za spojovaci rovinu vozu. Assembler proto hledal
+  # aperturu prechodu 0,77 m na te rovine a nachazel 13,43 m. Nezaleselo
+  # na jmenu roomu, ale na tom, ze geometrie presahovala konec vozu.
+  # Artefakt je smazan; overeno geometricky u vsech osmi modulu, ze zadna
+  # mistnost nema dy > 3 m ani nezasahuje za +-25,5 m.
+
+  celo_1:
+    path: 02_model/ICE3neo/ICE3neo_celo_1/ICE3neo_celo_1.txt
+    front: null                                  # celo s kabinou
+    rear: PRECHOD_ICE3neo_1trida_celo_back
+    note: "Celni vuz 1. tridy, 45 sedadel, jedny dvere k lavce."
+
+  standard_1:
+    path: 02_model/ICE3neo/ICE3neo_standard_1/ICE3neo_standard_1.txt
+    front: PRECHOD_ICE3neo_1trida_standard_front
+    rear: PRECHOD_ICE3neo_1trida_standard_back
+    note: >
+      Mezivuz 1. tridy, 54 sedadel, JEDNY dvere k lavce (2. trida ma
+      dvoje). Podesta ICE3neo_1trida_standard_VYSTUP_up_door pribyla
+      2026-09-10; bez ni zustavalo na lavce 1 az 12 osob na beh, protoze
+      chovani posila kazdeho pres mistnost VYSTUP a tento vuz zadnou
+      nemel - jeho lide tedy nikdy nesplnili krok goto room.
+
+  back_1:
+    path: 02_model/ICE3neo/ICE3neo_back_1/ICE3neo_back_1.txt
+    front: PRECHOD_ICE3neo_1trida_back_front
+    rear: null                                   # zrcadlene celo
+    note: "Zrcadleny celni vuz 1. tridy, 45 sedadel. Uzavira soupravu."
 
 walkway:
   lavka:
