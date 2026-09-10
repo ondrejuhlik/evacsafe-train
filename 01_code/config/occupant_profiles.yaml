@@ -322,24 +322,28 @@ profiles:
     # u kruhu zastupujiciho "nelze se otocit bokem" v ramci jeho
     # presnosti. Pro jinou geometrii plati podil, ne absolutni cislo.
     #
-    # POZOR (2026-09-10): "jina geometrie" uz nastala. Vozy 1. tridy maji
-    # nejuzsi aperturu 50,2 cm (celo_1, back_1) a 50,4 cm (standard_1)
-    # proti 53,0 cm ve vsech vozech 2. tridy. Podil vyse pak dava:
-    #   projde     <= 0,887 x 50,2 = 44,5 cm
-    #   uvizne     >= 0,943 x 50,2 = 47,3 cm
-    # Hodnota 0,47 m tedy pri 50,2 cm sedi na podilu 0,936, tedy uvnitr
-    # pasma, kde bylo zablokovani pozorovano - ne 0,887, kde prosla.
+    # "jina geometrie" nastala u vozu 1. tridy, ktere mely nejuzsi
+    # aperturu 50,2 az 50,4 cm proti 53,0 cm u 2. tridy. Pri 50,2 cm by
+    # 0,47 m odpovidalo podilu 0,936, tedy uvnitr pasma, kde bylo
+    # zablokovani pozorovano (0,943 uvizlo), ne 0,887, kde proslo.
     #
-    # Dnesni kampan to NEOHROZUJE: sirokymi profily se zatim nedistribuuje
-    # (inject_profiles se nevola) a MERENO na 6783 osobach ve ctyrech
-    # scenarich s vozy 1. tridy je nejvetsi geometricky prumer 33,0 cm
-    # (Adult), tedy 11 cm pod dolni hranici pasma; zaseknutych 0.
+    # VYRESENO 2026-09-10 rozsirenim hrdel v modelu: celo_1 a standard_1
+    # maji nyni 53,0 cm, tedy stejne jako vsechny vozy 2. tridy, a 0,47 m
+    # tam sedi na podilu 0,887 - presne tam, kde mereni proslo.
     #
-    # Az se siroke profily zavedou, je to rozhodnuti k udelani: bud jim
-    # snizit min_diameter na 0,445 m pro tuto geometrii, nebo je do
-    # souprav s vozy 1. tridy nedistribuovat. Cislo 0,47 je odvozene
-    # z antropometrie, takze jeho snizeni je modelovy kompromis, ne
-    # antropometricky fakt - proto se zde nemeni bez rozhodnuti.
+    # ZUSTAVA back_1: nejuzsi apertura 50,2 cm (Door122), rozsireni se do
+    # nej nepropsalo. Podil 0,936, tedy stale v riskantnim pasmu. Bud
+    # rozsirit i tam, nebo siroke profily do souprav s back_1
+    # nedistribuovat.
+    #
+    # Dnesni kampan to NEOHROZUJE ani tak: sirokymi profily se zatim
+    # nedistribuuje (inject_profiles se nevola) a MERENO na 6783 osobach
+    # je nejvetsi geometricky prumer 33,0 cm (Adult), tedy 11 cm pod
+    # dolni hranici pasma; zaseknutych 0 v 9 bezich pres tri skladby,
+    # z nichz kazda back_1 obsahuje.
+    #
+    # Hodnota 0,47 je odvozena z antropometrie, takze jeji snizeni je
+    # modelovy kompromis, ne antropometricky fakt - proto se zde nemeni.
     min_diameter: 0.47
     squeeze_reason: >
       "body mass is flexible due to the possible change in a child's
