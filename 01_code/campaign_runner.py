@@ -30,6 +30,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import yaml
+
 from logging_setup import base_parser, log_run_header, resolve_paths, setup_logging  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -304,6 +306,25 @@ def _log_memory(jobs: int, heap: str) -> None:
             "nenastal", heap)
 
 
+def campaign_jobs(default: int) -> int:
+    """Default parallelism from campaign.yaml, so it is not only a flag.
+
+    The runner otherwise has no reason to read campaign.yaml, but leaving
+    the setting purely on the command line means it is forgotten between
+    invocations -- and on a 3000-run campaign the difference between 5 and
+    24 workers is hours.
+    """
+    path = Path(__file__).resolve().parent / "config" / "campaign.yaml"
+    try:
+        with path.open(encoding="utf-8") as fh:
+            cfg = yaml.safe_load(fh) or {}
+        return int((cfg.get("run") or {}).get("jobs", default))
+    except Exception as exc:                       # noqa: BLE001
+        logger.debug("campaign.yaml nelze precist (%s); jobs %d",
+                     exc, default)
+        return default
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = base_parser(__doc__.strip().splitlines()[0])
     parser.add_argument("--out-dir", type=Path, default=None,
@@ -338,7 +359,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     out_dir = args.out_dir or (Path(paths["data"]["raw"]) / "scenarios")
-    jobs = args.jobs or max(1, (os.cpu_count() or 2) // 2)
+    jobs = args.jobs or campaign_jobs(max(1, (os.cpu_count() or 2) // 2))
     logger.info("solver %s, paralelne %d behu, halda %s, limit %d s na beh",
                 Path(exe).name, jobs, args.heap or "vychozi launcheru",
                 args.timeout)

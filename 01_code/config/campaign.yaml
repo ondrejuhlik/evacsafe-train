@@ -81,6 +81,12 @@ run:
   # vzorek, jehoz bias by prosel celym datasetem.
   runs_per_scenario: 30
 
+  # Kolik behu paralelne. Cte to campaign_runner.py jako vychozi hodnotu,
+  # --jobs ji prebije. Stroj ma 24 jader, ale solver je jednovlaknovy
+  # jen castecne a disk je pri 3000 bezich take zatezovan, takze 5 je
+  # zamerne konzervativni volba uzivatele.
+  jobs: 5
+
   # max_time zapsany do kazdeho scenare, prepisuje 3600 s z modulu.
   #
   # MERENO: typicky scenar (16 vagonu, LoadFactor 1,0, 1118 osob) dal RSET
