@@ -20,7 +20,7 @@ run:
   # Kolik scenaru vygenerovat. Kazdy scenar je jedna geometrie a jedno
   # obsazeni; opakovane behy tehoz scenaru se resi az v 02_Dataset.py,
   # protoze GroupKFold se dela podle Scenario.
-  n_scenarios: 10
+  n_scenarios: 100
 
   # Seed. Reprodukovatelnost cele kampane visi na nem, takze se zapisuje
   # do manifestu ke kazdemu radku.
@@ -193,3 +193,64 @@ composition:
   # oospo, jidelni, 1. trida, 2. trida - trivozova souprava je tedy
   # celo + oospo + zaverecny vuz, protoze prostor pro voziky je
   # pozadavek, bistro ne.
+
+# ============================================================
+# SKLADBA POPULACE
+# ============================================================
+# Mix se tahne na scenar a prerazuje profily EVAKUUJICICH osob. Vozickari
+# se nikdy nepresouvaji: sedi v mistech pro invalidni voziky ve vozu
+# oospo, takze prehozeni do bezneho sedadla neni zmena skladby, ale chyba
+# geometrie. RatioPRM proto zustava dane tim, kolik vozu oospo skladba
+# vytahla, ne mixem.
+#
+# Zadny mix nema skupinu na 0 ani na 100 % (rozhodnuti uzivatele).
+# Prevazujici podil je 0,60 a zbyle dve skupiny drzi po 0,20, takze
+# dataset dostane kazdy roh simplexu, ale zadny degenerovany.
+#
+# POZOR na interpretaci: mixy s prevahou deti nebo senioru NEJSOU
+# realisticke provozni stavy. Jsou to zamerne rohy navrhu experimentu,
+# aby se model naucil VLIV podilu. Realisticky bod je as_exported.
+population:
+  # Jak silne kolem presetu kolisat. Dirichlet s alpha = podil x tato
+  # hodnota, takze prumer zustava na presetu a podily nikdy nepadnou na
+  # nulu. 40 dava sd okolo 0,06 az 0,08 u podilu 0,20 az 0,60, tedy
+  # spojite pokryti bez preskoku mezi mixy.
+  concentration: 40
+
+  # Tvrde hranice podilu, po nich se znovu normalizuje. Dirichletovy
+  # chvosty sahaji dal, nez presety miri - MERENO na 20000 tazich az
+  # 0,03 a 0,84 - a scenar se 84 % deti je jak nepodobny jakemukoli
+  # vlaku, tak pakovy bod v regresi. Po clipu zadna skupina nepadne pod
+  # 0,10 ani nevyleze nad 0,70, takze 0 ani 100 % nenastane nikdy.
+  min_share: 0.10
+  max_share: 0.70
+
+  mixes:
+    # REFERENCE. Zamerne bez cisel: null znamena "nechat skladbu, kterou
+    # nesou moduly". Slozeni dle Tabulky 2 publikace neni v repu zapsane
+    # - exit_delay.md z ni cituje jen vysledny vazeny prumer zpozdeni a
+    # features.md ma u RatioChildren i RatioElderly TODO - takze cislo
+    # sem napsat nelze, aniz by se vymyslelo. Mereno na exportech:
+    # Adult 47,4 %, Senior 27,2 %, Child 24,9 %. Az bude Tabulka 2
+    # k ruce, dopsat ji jako samostatny pojmenovany mix.
+    as_exported: null
+
+    balanced:
+      children: 0.3333
+      adults: 0.3334
+      seniors: 0.3333
+
+    children_dominant:
+      children: 0.60
+      adults: 0.20
+      seniors: 0.20
+
+    adults_dominant:
+      children: 0.20
+      adults: 0.60
+      seniors: 0.20
+
+    seniors_dominant:
+      children: 0.20
+      adults: 0.20
+      seniors: 0.60

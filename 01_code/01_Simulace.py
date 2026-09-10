@@ -197,7 +197,53 @@ def load_campaign(path: Path) -> dict:
         # Skladba soupravy. Prazdny slovnik = vychozi hodnoty
         # sample_consist, tedy jedna jidelni a jedna oospo na jednotku.
         "composition": cfg.get("composition") or {},
+        # Skladba populace. Prazdny slovnik = zadne michani, tedy
+        # skladba, kterou nesou moduly.
+        "population": cfg.get("population") or {},
     }
+
+
+def sample_population_mix(rng: np.random.Generator, population: dict
+                          ) -> tuple[str, dict | None]:
+    """Draw one named mix and jitter it around its preset.
+
+    The name is drawn uniformly over the mixes, so every corner of the
+    design gets the same number of scenarios. The shares are then drawn
+    from a Dirichlet centred on the preset, which keeps the mean where the
+    config put it and gives continuous coverage between the corners
+    instead of five discrete points -- with a categorical mix alone, a
+    ratio feature would take five values and its effect could not be
+    estimated as a continuous response.
+
+    A preset of None means "leave the composition the modules carry",
+    which is the reference case and is returned as (name, None).
+    """
+    mixes = (population or {}).get("mixes") or {}
+    if not mixes:
+        return "as_exported", None
+    names = sorted(mixes)
+    name = names[int(rng.integers(len(names)))]
+    preset = mixes[name]
+    if not preset:
+        return name, None
+    conc = float((population or {}).get("concentration", 40.0))
+    lo = float((population or {}).get("min_share", 0.10))
+    hi = float((population or {}).get("max_share", 0.70))
+    keys = sorted(preset)
+    alpha = np.array([max(float(preset[k]), 1e-6) * conc for k in keys])
+    # Clip and renormalise. The Dirichlet tails reach further than the
+    # presets intend -- measured over 20000 draws they touch 0,03 and
+    # 0,84 -- and a scenario at 84 % children is both unlike any real
+    # train and a leverage point in the regression. Clipping keeps the
+    # corners meaningful while still never putting a group at 0 or 100 %.
+    drawn = np.clip(rng.dirichlet(alpha), lo, hi)
+    for _ in range(8):
+        drawn = drawn / drawn.sum()
+        if drawn.min() >= lo - 1e-9 and drawn.max() <= hi + 1e-9:
+            break
+        drawn = np.clip(drawn, lo, hi)
+    drawn = drawn / drawn.sum()
+    return name, {k: float(v) for k, v in zip(keys, drawn)}
 
 
 def module_capacity_of(catalogue: dict, kind: str, cache: dict) -> int:
@@ -595,6 +641,7 @@ def main(argv=None) -> int:
         # aggregated per consist; see module_geometry for what the files
         # answer and what they do not.
         geom = consist_geometry(consist, module_geom)
+        pop_name, pop_mix = sample_population_mix(param_rng, camp["population"])
 
         row = {
             "Scenario": scenario,
@@ -603,6 +650,9 @@ def main(argv=None) -> int:
             **{k: (round(v, 4) if isinstance(v, float) else v)
                for k, v in geom.items()},
             **{k: round(v, 4) for k, v in drawn.items()},
+            "PopulationMix": pop_name,
+            **{f"Req{k.capitalize()}": round(v, 4)
+               for k, v in (pop_mix or {}).items()},
             "seed": camp["seed"],
         }
 
@@ -638,7 +688,8 @@ def main(argv=None) -> int:
                              walkway_params=params,
                              profiles=profiles_cfg,
                              occupancy=occupancy,
-                             occupancy_seed=camp["seed"] + i)
+                             occupancy_seed=camp["seed"] + i,
+                             population=pop_mix)
             problems = integrity_check(model, len(consist))
             if problems:
                 raise AssemblyError("; ".join(problems[:3]))

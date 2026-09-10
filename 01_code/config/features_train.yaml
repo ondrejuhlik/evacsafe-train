@@ -484,16 +484,54 @@ occupancy:
     range: [0.0, 0.15]
     source: "TSI PRM (EU 1300/2014)"
     note: "Osoby se snizenou pohyblivosti - obdoba skladby vozidel v tunelu."
+  # ------------------------------------------------------------
+  # SKLADBA POPULACE - vzorkuje se od 2026-09-10
+  # ------------------------------------------------------------
+  # Mix se tahne na scenar z pojmenovanych presetu v campaign.yaml
+  # (as_exported, balanced, children/adults/seniors_dominant) a kolem
+  # presetu se jitteruje Dirichletem, takze podily pokryvaji spojite
+  # pasmo, ne pet diskretnich hodnot. Po clipu je kazdy podil v
+  # [0,10; 0,71] a zadna skupina tedy nepadne na 0 ani na 100 %.
+  #
+  # ROZSAH JE NAVRH EXPERIMENTU, NE PROVOZNI STAV. Souprava se 70 %
+  # deti neexistuje; ten roh je v datasetu proto, aby se model naucil
+  # VLIV podilu, a bez nej by byl podil ve vsech scenarich skoro
+  # konstantni a neodhadnutelny. Realisticky bod je mix as_exported,
+  # tedy skladba, kterou nesou moduly (mereno Child 24,9 %,
+  # Adult 47,4 %, Senior 27,2 %).
+  #
+  # Slozeni dle Tabulky 2 publikace v repu ZAPSANE NENI - exit_delay.md
+  # z ni cituje jen vysledny vazeny prumer zpozdeni. Az bude k ruce,
+  # patri do campaign.yaml jako dalsi pojmenovany mix; do te doby je
+  # referenci as_exported, ktera zadne vymyslene cislo neobsahuje.
+  #
+  # MERENO, ze se mix propisuje do rychlosti, tedy do fyzikalni kotvy:
+  # WSmean 0,903 m/s pri prevaze senioru, 1,009 u as_exported, 1,100
+  # pri prevaze deti.
   - name: RatioChildren
     unit: "-"
     kind: scenario_param
-    range: [0.0, 0.3]
-    source: "TODO"
+    range: [0.10, 0.71]
+    source: "navrh experimentu; rohy simplexu, viz campaign.yaml population"
   - name: RatioElderly
     unit: "-"
     kind: scenario_param
-    range: [0.0, 0.4]
-    source: "TODO"
+    range: [0.10, 0.71]
+    source: "navrh experimentu; rohy simplexu, viz campaign.yaml population"
+  - name: PopulationMix
+    unit: "-"
+    kind: categorical
+    levels:
+      - as_exported        # skladba, kterou nesou moduly (reference)
+      - balanced           # tretina kazde skupiny
+      - children_dominant
+      - adults_dominant
+      - seniors_dominant
+    source: "navrh experimentu; nazev presetu, ze ktereho podily vysly"
+    note: >
+      Vedeno vedle spojitych podilu zamerne: podily nesou velikost
+      efektu, nazev mixu umoznuje cist vysledky po skupinach a najit,
+      ktery roh navrhu model netrefuje.
   - name: DensAisle
     unit: "persons/m2"
     kind: derived

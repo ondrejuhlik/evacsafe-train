@@ -718,7 +718,8 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
              walkway_params: "WalkwayParams | None" = None,
              profiles: dict | None = None,
              occupancy: "Sequence[int] | None" = None,
-             occupancy_seed: int | None = None) -> PathfinderModel:
+             occupancy_seed: int | None = None,
+             population: dict | None = None) -> PathfinderModel:
     """Compose a consist and return the merged model."""
     if not consist:
         raise AssemblyError("Empty consist.")
@@ -981,6 +982,12 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
     _renumber_node_f2(out)
     _rebuild_behaviour(out, modules[0],
                        lookup_maps["[distributions]"][0])
+    # Composition first: the behaviour pairing below then follows each
+    # occupant's NEW profile. The other order would leave every reassigned
+    # occupant with its old profile's descent delay.
+    out.population_mix = _apply_population_mix(
+        out, profiles, population,
+        seed if occupancy_seed is None else occupancy_seed)
     _pair_behaviours_to_profiles(out, profiles)
     _apply_profile_colors(out, profiles)
     out.parked_occupants = _park_wheelchair_occupants(out, profiles)
@@ -2210,42 +2217,110 @@ def assign_profile_behaviours(out: PathfinderModel, profiles: dict,
     return out_map
 
 
-def assign_occupants(out: PathfinderModel, ratios: dict[int, float],
-                     behaviours: dict[int, int], seed: int) -> dict[int, int]:
-    """Reassign a share of the evacuating occupants to the given profiles.
+def _apply_population_mix(out: PathfinderModel, profiles: dict | None,
+                          mix: dict | None, seed: int) -> dict[str, int]:
+    """Reassign evacuating occupants to hit a target profile composition.
 
-    Wheelchair occupants are excluded: they carry the parked behaviour, and
-    overwriting it would silently undo that decision.
+    `mix` maps a profile's config key to its share of the EVACUATING
+    population; shares are normalised, so they need not sum to one. A
+    falsy mix leaves the modules' own composition untouched, which is the
+    reference case: whatever the model author placed, exactly reproducible
+    and needing no citation.
+
+    Occupants of non-evacuating profiles are excluded -- a wheelchair
+    occupant sits in a wheelchair bay, so moving it to an ordinary seat
+    would be a geometry error rather than a change of composition.
+
+    Must run BEFORE _pair_behaviours_to_profiles, so each reassigned
+    occupant picks up the behaviour of its NEW profile.
     """
+    if not mix or not profiles:
+        return {}
+
+    names = {key: str(spec.get("pathfinder_name", key)).strip()
+             for key, spec in profiles.items()}
+    parked = {names[k] for k, spec in profiles.items()
+              if not spec.get("evacuates", True)}
+
+    # Profile name -> index in the merged [profiles] table.
+    index: dict[str, int] = {}
+    for i, row in enumerate(out.lookup("[profiles]")):
+        m = re.search(r'"OccProfile\.NAME":"([^"]*)"', row)
+        if m:
+            index.setdefault(m.group(1), i)
+
+    targets: dict[int, float] = {}
+    for key, share in mix.items():
+        if share is None or float(share) <= 0:
+            continue
+        name = names.get(key, key)
+        if name not in index:
+            logger.warning(
+                "population mix asks for profile %r (%s) which the model "
+                "does not carry; its share is dropped", key, name)
+            continue
+        if name in parked:
+            logger.warning(
+                "population mix asks for the non-evacuating profile %r; "
+                "ignored -- its occupants are tied to the wheelchair bays",
+                key)
+            continue
+        targets[index[name]] = targets.get(index[name], 0.0) + float(share)
+    if not targets:
+        logger.warning("population mix matched no profile in the model; "
+                       "composition left as exported")
+        return {}
+
+    total_share = sum(targets.values())
     eligible = [i for i, occ in enumerate(out.occupants)
-                if occ.data.get("behavior") == 0]
+                if _profile_name_of(out, occ, index) not in parked]
+    if not eligible:
+        return {}
+
+    # Largest remainder: floor every quota, then hand the leftover seats
+    # to the largest fractions, so the shares are as close as integers
+    # allow and the headcount is exactly preserved.
+    exact = {p: len(eligible) * s / total_share for p, s in targets.items()}
+    counts = {p: int(v) for p, v in exact.items()}
+    left = len(eligible) - sum(counts.values())
+    for p, _ in sorted(exact.items(), key=lambda kv: kv[1] - int(kv[1]),
+                       reverse=True)[:left]:
+        counts[p] += 1
+
     rng = random.Random(seed)
     order = list(eligible)
     rng.shuffle(order)
-
-    counts: dict[int, int] = {}
     pos = 0
-    for prof_idx, ratio in ratios.items():
-        n = round(ratio * len(eligible))
-        chosen = order[pos:pos + n]
-        pos += n
-        for i in chosen:
+    realised: dict[str, int] = {}
+    by_index = {v: k for k, v in index.items()}
+    for prof, n in counts.items():
+        for i in order[pos:pos + n]:
             data = out.occupants[i].data
-            data["profile"] = prof_idx
-            if prof_idx in behaviours:
-                data["behavior"] = behaviours[prof_idx]
-            # Every occupant carries its own MAXVEL, written by the GUI when
-            # the speed was drawn for the profile it had then. That override
-            # WINS over the profile's distribution -- measured: occupants
-            # reassigned to a constant-0.94 profile still ran at 1.069 m/s.
-            # Dropping it lets the profile's distribution apply.
+            data["profile"] = prof
+            # The GUI wrote each occupant's own MAXVEL when the speed was
+            # drawn for the profile it had THEN, and that override wins
+            # over the profile's distribution -- measured: occupants moved
+            # to a constant-0.94 profile still ran at 1.069 m/s. Dropping
+            # it lets the new profile's distribution apply.
             for key in PER_OCCUPANT_OVERRIDES:
                 data.pop(key, None)
-        counts[prof_idx] = len(chosen)
-        logger.info("profile %d assigned to %d of %d evacuating occupants "
-                    "(%.1f %% requested)", prof_idx, len(chosen),
-                    len(eligible), ratio * 100)
-    return counts
+        pos += n
+        realised[by_index.get(prof, str(prof))] = n
+
+    logger.info("population mix over %d evacuating occupants: %s",
+                len(eligible), ", ".join(
+                    f"{k} {v} ({100 * v / len(eligible):.1f} %)"
+                    for k, v in sorted(realised.items())))
+    return realised
+
+
+def _profile_name_of(out: PathfinderModel, occ, index: dict[str, int]) -> str:
+    """Name of an occupant's current profile, '' when it cannot be read."""
+    by_index = {v: k for k, v in index.items()}
+    try:
+        return by_index.get(int(occ.data.get("profile", -1)), "")
+    except (TypeError, ValueError):
+        return ""
 
 
 def _pair_behaviours_to_profiles(out: PathfinderModel,
