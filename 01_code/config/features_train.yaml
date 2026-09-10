@@ -14,6 +14,10 @@
 #
 # Kind:
 #   scenario_param - generovano v 01_Simulace.py (vstup do Pathfinderu)
+#   measured_geom  - ODMERENO z modulu vagonu (module_geometry.py) a
+#                    agregovano podle skladby soupravy. Nesampluje se:
+#                    vyplyva z toho, ktere vozy scenar vytahl. Zmena
+#                    modelu v Pathfinderu se do datasetu propise sama.
 #   realized_stat  - parsovano z occupant souboru per run
 #   derived        - dopocitano v 03_Build_Training_Data.py
 #   categorical    - kategorialni, one-hot pri treninku
@@ -57,19 +61,41 @@ geometry_rolling_stock:
       ZAMERNE NENI CountCars. V tunelovem datasetu znamena CountCars
       pocet osobnich automobilu - kolize nazvu mezi repozitari by byla
       pro ctenare obou matouci.
+  - name: LenTrain
+    unit: "m"
+    kind: measured_geom
+    # Soucet delek modulu ve skladbe. OVERENO proti slozenemu modelu:
+    # celo+gastro+gastro+oospo ma rozsah 2097,202 m vcetne 2000 m lavky,
+    # tedy vagony 97,202 m = presne soucet ctyr modulu. Rozhrani jsou
+    # rovinne spoje bez presahu i bez mezery.
+    source: "odmereno z modulu; delka vyplyva ze skladby soupravy"
   - name: LenWagon
     unit: "m"
-    kind: scenario_param
+    kind: measured_geom
     range: [26.45, 26.85]
     source: "Viaggio Comfort - delka pres narazniky 26 850 / 26 500 / 26 450 mm"
   - name: WidthWagon
     unit: "m"
-    kind: scenario_param
+    kind: measured_geom
     range: [2.65, 2.90]
     source: "Viaggio Comfort - 2 825 mm"
+  - name: WidthAisleMean
+    unit: "m"
+    kind: measured_geom
+    # Delkove vazeny prumer pres vozy. Sirka ulicky NENI napric vozy
+    # stejna - 0,53 m v celo, standard a oospo proti 1,60 m v jidelnim
+    # voze - takze jedno cislo by jidelni vuz skrylo. WidthAisle je
+    # MINIMUM, tedy hrdlo, ktere urcuje tok; tohle je prumer.
+    source: "odmereno z modulu (module_geometry.py)"
+  - name: WidthApertureMin
+    unit: "m"
+    kind: measured_geom
+    # Nejuzsi VNITRNI apertura ve souprave, tedy skutecna konstrikce
+    # v ulicce. Merena z [doors]: 0,53 m ve vsech ctyrech modulech.
+    source: "odmereno z modulu (module_geometry.py)"
   - name: WidthAisle
     unit: "m"
-    kind: scenario_param
+    kind: measured_geom
     range: [0.55, 1.20]
     source: "Viaggio Comfort - pruchod 1 100 mm; TSI LOC+PAS pruchodne profily"
     note: >
@@ -77,7 +103,7 @@ geometry_rolling_stock:
       kongesni rezim, obdoba Lanes v tunelu, ale fyzikalne prisnejsi.
   - name: WidthGangway
     unit: "m"
-    kind: scenario_param
+    kind: measured_geom
     range: [0.55, 1.10]
     source: "TSI LOC+PAS - pruchod mezi vozy"
     note: "Relevantni zejmena pro EgressMode = adjacent_wagon."
@@ -104,7 +130,7 @@ geometry_rolling_stock:
     source: "usporadani 2+1 / 2+2"
   - name: CountSeatsPerWagon
     unit: "-"
-    kind: scenario_param
+    kind: measured_geom
     range: [40, 110]
     source: "TODO: datasheety"
   - name: CountSeatsTotal
@@ -124,12 +150,12 @@ geometry_rolling_stock:
 doors:
   - name: CountDoorsPerWagon
     unit: "-"
-    kind: scenario_param
+    kind: measured_geom
     range: [1, 4]
     source: "TSI LOC+PAS"
   - name: WidthDoor
     unit: "m"
-    kind: scenario_param
+    kind: measured_geom
     range: [0.70, 1.70]
     source: "Viaggio Comfort - 2 x 850 mm; TSI LOC+PAS min. sirka dveri"
     note: >
@@ -154,7 +180,7 @@ doors:
     formula: "CountWagons * CountDoorsPerWagon"
   - name: CountDoorsAvail
     unit: "-"
-    kind: scenario_param
+    kind: measured_geom
     range: [1, 32]
     source: "scenarova variace - blokace dveri (porucha, strana do kolejiste)"
     note: >
@@ -403,7 +429,10 @@ occupancy:
     # samostatna prace (umisteni v ulicce, jina rychlost, jina sirka).
     # Puvodni rozsah [0.10, 1.60] zustava zaznamenany jako cilovy.
     range: [0.5, 1.0]
-    range_target: [0.10, 1.60]
+    # Cilovy rozsah shora omezen na 1,0: obsazenost se resi jen v ramci
+    # sezeni (rozhodnuti uzivatele), takze stojici cestujici, kteri jedini
+    # dovolili LF > 1, nevzniknou. Puvodni tunelova hodnota byla 1,60.
+    range_target: [0.10, 1.00]
     # Zkoseno k vysokym obsazenostem: surogatni model tunelove varianty
     # PODHODNOCOVAL na scenarich s vysokou hustotou, takze vzorky maji byt
     # tam, kde ta chyba je. LF = lo + (hi-lo) * u**(1/k), u ~ U[0,1].
@@ -441,23 +470,12 @@ occupancy:
   - name: CountOccPerWagonStd
     unit: "persons"
     kind: realized_stat
-  - name: RatioStanding
-    unit: "-"
-    kind: scenario_param
-    range: [0.0, 0.6]
-    source: "odvozeno z LoadFactor > 1"
   - name: RatioPRM
     unit: "-"
     kind: scenario_param
     range: [0.0, 0.15]
     source: "TSI PRM (EU 1300/2014)"
     note: "Osoby se snizenou pohyblivosti - obdoba skladby vozidel v tunelu."
-  - name: RatioLuggage
-    unit: "-"
-    kind: scenario_param
-    range: [0.0, 0.8]
-    source: "TODO: dalkova vs. primestska doprava"
-    note: "Zavazadlo snizuje efektivni sirku pruchodu a rychlost ve dverich."
   - name: RatioChildren
     unit: "-"
     kind: scenario_param
@@ -649,6 +667,19 @@ derived_physics:
 # H) TUNELOVE FEATURES, KTERE ZAMERNE VYPADAVAJI
 #    Dokumentace, ne konfigurace. Duvod uveden u kazde.
 # ============================================================
+# ------------------------------------------------------------
+# VYRAZENO ROZHODNUTIM UZIVATELE (2026-09-10)
+# ------------------------------------------------------------
+dropped_by_decision:
+  RatioStanding: >
+    Obsazenost se resi POUZE v ramci sezeni, takze LoadFactor nikdy
+    neprekroci 1,0 a stojici cestujici nevznikaji. Modelovat je by navic
+    znamenalo pridat osoby do modulu, ne je z nich odebirat - jine
+    umisteni, jina rychlost, jina sirka.
+  RatioLuggage: >
+    Zavazadla se v teto fazi neresi. Zadny profil se zavazadlem
+    neexistuje, takze feature by v celem datasetu byla nulova konstanta.
+
 dropped_from_tunnel:
   LaneWidth: "silnicni pruh - v zeleznicnim kontextu nema obdobu"
   Lanes: "pocet jizdnich pruhu - nahrazeno WidthAisle (1D hrdlo)"

@@ -63,6 +63,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
+from module_geometry import consist_geometry, measure_catalogue
 from logging_setup import base_parser, log_run_header, resolve_paths, setup_logging
 from train_assembly import (
     AssemblyError,
@@ -368,6 +369,18 @@ def main(argv=None) -> int:
         cfg = yaml.safe_load(fh)
     catalogue = cfg["modules"]
     token = cfg.get("interface_token", "PRECHOD")
+
+    # Every module is measured once here, not per scenario: the files do
+    # not change during a campaign, and re-reading four navmeshes for each
+    # of hundreds of scenarios would dominate generation.
+    module_geom = measure_catalogue(cfg)
+    logger.info("geometrie modulu:")
+    for kind, g in module_geom.items():
+        logger.info("  %-9s delka %6.3f m, ulicka %5.3f m (%s), dvere "
+                    "%.2f m, %d z toho %d k lavce, sedadel %d",
+                    kind, g.LenWagon, g.WidthAisle, g.aisle_room,
+                    g.WidthDoor, g.CountDoorsExterior, g.CountDoorsAvail,
+                    g.CountSeats)
     walkway_spec = (cfg.get("walkway") or {}).get(args.walkway)
 
     # Profile definitions travel with the model: the pairing, the wheelchair
@@ -474,10 +487,19 @@ def main(argv=None) -> int:
         drawn["ExitAheadAvailable"] = float(params.exit_ahead_available)
         drawn["ExitBehindAvailable"] = float(params.exit_behind_available)
 
+        # Geometry follows from the consist, so it is MEASURED from the
+        # same module files the assembler reads -- never sampled, never
+        # copied into a config by hand. Measured once per module and
+        # aggregated per consist; see module_geometry for what the files
+        # answer and what they do not.
+        geom = consist_geometry(consist, module_geom)
+
         row = {
             "Scenario": scenario,
             "Consist": "+".join(consist),
             "CountWagons": len(consist),
+            **{k: (round(v, 4) if isinstance(v, float) else v)
+               for k, v in geom.items()},
             **{k: round(v, 4) for k, v in drawn.items()},
             "seed": camp["seed"],
         }
