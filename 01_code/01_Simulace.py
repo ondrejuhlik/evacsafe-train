@@ -480,6 +480,12 @@ def sample_consist(rng: np.random.Generator, catalogue: dict,
 
 def build_parser():
     parser = base_parser(__doc__.strip().splitlines()[0])
+    parser.add_argument("--run", action="store_true",
+                        help="po vygenerovani hned spustit simulace, tedy "
+                             "navazat campaign_runner.py. Bez nej se jen "
+                             "zapisi modely a bezi se pozdeji zvlast, coz "
+                             "umoznuje pustit vypocet na jinem stroji nebo "
+                             "kampan obnovit po preruseni")
     parser.add_argument("--n-scenarios", type=int, default=None,
                         help="Number of scenarios to sample.")
     parser.add_argument("--modules", type=Path,
@@ -766,6 +772,19 @@ def main(argv=None) -> int:
     print_plan(rows)
     logger.info("manifest: %s (%d scenaru, %d selhalo)",
                 manifest, len(rows), failures)
+
+    if args.run and not args.dry_run:
+        # Navazani je zamerne opt-in, ne default: generovani je otazka
+        # sekund, kdezto behy jsou hodiny, a rozdeleni dovoluje kampan
+        # obnovit nebo spocitat jinde. Ale ptat se na druhy prikaz po
+        # kazdem generovani je past, do ktere se snadno spadne.
+        import campaign_runner
+        logger.info("navazuji simulace (campaign_runner)")
+        return campaign_runner.main(["--out-dir", str(out_dir)])
+    if not args.dry_run:
+        logger.info("modely zapsany, ale NESPUSTENY. Simulace spustis:")
+        logger.info("    python 01_code/campaign_runner.py")
+        logger.info("  nebo priste rovnou: 01_Simulace.py --run")
 
     if failures:
         logger.warning(
