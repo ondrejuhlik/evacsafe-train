@@ -321,6 +321,25 @@ profiles:
     # apertury. Snizeno o 3 cm, tedy na 94 % hodnoty z publikace, coz je
     # u kruhu zastupujiciho "nelze se otocit bokem" v ramci jeho
     # presnosti. Pro jinou geometrii plati podil, ne absolutni cislo.
+    #
+    # POZOR (2026-09-10): "jina geometrie" uz nastala. Vozy 1. tridy maji
+    # nejuzsi aperturu 50,2 cm (celo_1, back_1) a 50,4 cm (standard_1)
+    # proti 53,0 cm ve vsech vozech 2. tridy. Podil vyse pak dava:
+    #   projde     <= 0,887 x 50,2 = 44,5 cm
+    #   uvizne     >= 0,943 x 50,2 = 47,3 cm
+    # Hodnota 0,47 m tedy pri 50,2 cm sedi na podilu 0,936, tedy uvnitr
+    # pasma, kde bylo zablokovani pozorovano - ne 0,887, kde prosla.
+    #
+    # Dnesni kampan to NEOHROZUJE: sirokymi profily se zatim nedistribuuje
+    # (inject_profiles se nevola) a MERENO na 6783 osobach ve ctyrech
+    # scenarich s vozy 1. tridy je nejvetsi geometricky prumer 33,0 cm
+    # (Adult), tedy 11 cm pod dolni hranici pasma; zaseknutych 0.
+    #
+    # Az se siroke profily zavedou, je to rozhodnuti k udelani: bud jim
+    # snizit min_diameter na 0,445 m pro tuto geometrii, nebo je do
+    # souprav s vozy 1. tridy nedistribuovat. Cislo 0,47 je odvozene
+    # z antropometrie, takze jeho snizeni je modelovy kompromis, ne
+    # antropometricky fakt - proto se zde nemeni bez rozhodnuti.
     min_diameter: 0.47
     squeeze_reason: >
       "body mass is flexible due to the possible change in a child's
