@@ -179,6 +179,9 @@ class PathfinderModel:
         # that "Did not Complete" can be read against an expectation
         # instead of being taken for a geometry defect.
         self.parked_occupants: int = 0
+        #: Pre-movement distribution actually written, or None when the
+        #: modules' own distribution was kept.
+        self.premovement: dict | None = None
         #: Realised profile composition after mixing, profile name -> count.
         #: Empty when the modules' own composition was kept.
         self.population_mix: dict[str, int] = {}

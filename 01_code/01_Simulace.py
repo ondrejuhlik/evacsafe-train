@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import csv
 import logging
+import math
 import re
 import statistics
 import random
@@ -200,6 +201,9 @@ def load_campaign(path: Path) -> dict:
         # Skladba populace. Prazdny slovnik = zadne michani, tedy
         # skladba, kterou nesou moduly.
         "population": cfg.get("population") or {},
+        # Doba pred pohybem. Prazdny slovnik = zadna variace, tedy
+        # rozdeleni, ktere nesou moduly.
+        "premovement": cfg.get("premovement") or {},
     }
 
 
@@ -244,6 +248,40 @@ def sample_population_mix(rng: np.random.Generator, population: dict
         drawn = np.clip(drawn, lo, hi)
     drawn = drawn / drawn.sum()
     return name, {k: float(v) for k, v in zip(keys, drawn)}
+
+
+def sample_premovement(rng: np.random.Generator, cfg: dict
+                       ) -> tuple[str, dict | None]:
+    """Draw one named pre-movement variant and jitter it.
+
+    mu is shifted additively in log-seconds, which is multiplicative on
+    the median, and sigma relatively. The truncation bounds move with mu
+    by the same factor, so a jittered variant keeps the shape of the fit
+    it came from instead of being squeezed against a fixed cap -- the
+    defect the old constant 120 s cap had.
+    """
+    variants = (cfg or {}).get("variants") or {}
+    if not variants:
+        return "as_exported", None
+    names = sorted(variants)
+    w = (cfg or {}).get("weights") or {}
+    pw = np.array([float(w.get(n, 1.0)) for n in names], dtype=float)
+    if pw.sum() <= 0:
+        pw = np.ones(len(names))
+    name = names[int(rng.choice(len(names), p=pw / pw.sum()))]
+    v = dict(variants[name])
+    jm = float((cfg or {}).get("jitter_mu", 0.0))
+    js = float((cfg or {}).get("jitter_sigma", 0.0))
+    dmu = float(rng.uniform(-jm, jm)) if jm > 0 else 0.0
+    fs = 1.0 + (float(rng.uniform(-js, js)) if js > 0 else 0.0)
+    scale = math.exp(dmu)
+    return name, {
+        "name": name,
+        "mean": round(float(v["mean"]) + dmu, 4),
+        "stDev": round(max(float(v["stDev"]) * fs, 1e-3), 4),
+        "min": round(float(v["min"]) * scale, 2),
+        "max": round(float(v["max"]) * scale, 2),
+    }
 
 
 def module_capacity_of(catalogue: dict, kind: str, cache: dict) -> int:
@@ -642,6 +680,7 @@ def main(argv=None) -> int:
             _ = sample_consist(consist_rng, catalogue, camp["min_wagons"],
                                camp["max_wagons"], camp["composition"])
             _ = sample_population_mix(param_rng, camp["population"])
+            _ = sample_premovement(param_rng, camp["premovement"])
             continue
         drawn = {name: draw(param_rng, lo, hi, dist, expo)
                  for name, (lo, hi, dist, expo) in ranges.items()}
@@ -677,6 +716,7 @@ def main(argv=None) -> int:
         # answer and what they do not.
         geom = consist_geometry(consist, module_geom)
         pop_name, pop_mix = sample_population_mix(param_rng, camp["population"])
+        pre_name, pre_spec = sample_premovement(param_rng, camp["premovement"])
 
         row = {
             "Scenario": scenario,
@@ -686,6 +726,13 @@ def main(argv=None) -> int:
                for k, v in geom.items()},
             **{k: round(v, 4) for k, v in drawn.items()},
             "PopulationMix": pop_name,
+            "PreEvacVariant": pre_name,
+            **({} if not pre_spec else {
+                "PreEvacMu": pre_spec["mean"],
+                "PreEvacSigma": pre_spec["stDev"],
+                "PreEvacMedian": round(math.exp(pre_spec["mean"]), 2),
+                "PreEvacCap": pre_spec["max"],
+            }),
             **{f"Req{k.capitalize()}": round(v, 4)
                for k, v in (pop_mix or {}).items()},
             "seed": camp["seed"],
@@ -724,7 +771,8 @@ def main(argv=None) -> int:
                              profiles=profiles_cfg,
                              occupancy=occupancy,
                              occupancy_seed=camp["seed"] + i,
-                             population=pop_mix)
+                             population=pop_mix,
+                             premovement=pre_spec)
             problems = integrity_check(model, len(consist))
             if problems:
                 raise AssemblyError("; ".join(problems[:3]))

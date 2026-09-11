@@ -719,7 +719,8 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
              profiles: dict | None = None,
              occupancy: "Sequence[int] | None" = None,
              occupancy_seed: int | None = None,
-             population: dict | None = None) -> PathfinderModel:
+             population: dict | None = None,
+             premovement: dict | None = None) -> PathfinderModel:
     """Compose a consist and return the merged model."""
     if not consist:
         raise AssemblyError("Empty consist.")
@@ -988,6 +989,7 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
     out.population_mix = _apply_population_mix(
         out, profiles, population,
         seed if occupancy_seed is None else occupancy_seed)
+    out.premovement = _apply_premovement(out, profiles, premovement)
     _pair_behaviours_to_profiles(out, profiles)
     _apply_profile_colors(out, profiles)
     out.parked_occupants = _park_wheelchair_occupants(out, profiles)
@@ -1834,6 +1836,87 @@ def _normalise_door_edge_kinds(out: PathfinderModel) -> None:
         "%d exit(s) remain: %s",
         changed["to_door"], changed["to_exit"], len(exits), sorted(set(exits)),
     )
+
+
+def _premovement_curves(out: PathfinderModel,
+                        profiles: dict | None) -> set[int]:
+    """Distribution indices used as the PRE-MOVEMENT wait.
+
+    Found through the behaviours: the first `curve N` of an evacuating
+    behaviour's script is its pre-movement wait. A later curve in the same
+    script is the ramp descent delay and must not be touched, and neither
+    must the parked profile's own constant.
+    """
+    parked = set()
+    if profiles:
+        parked = {str(spec.get("pathfinder_behavior") or "").strip()
+                  for spec in profiles.values()
+                  if not spec.get("evacuates", True)}
+        parked |= {""}          # profiles with no behaviour at all
+    found: set[int] = set()
+    for row in out.lookup("[behaviors]"):
+        name = re.search(r'"name":"([^"]*)"', row)
+        script = re.search(r'"script":"([^"]*)"', row)
+        if not name or not script:
+            continue
+        if name.group(1).strip() in parked:
+            continue
+        if "goto" not in script.group(1):
+            # A script that never goes anywhere is a parking behaviour
+            # whatever it is called.
+            continue
+        first = re.search(r"curve (\d+)", script.group(1))
+        if first:
+            found.add(int(first.group(1)))
+    return found
+
+
+def _apply_premovement(out: PathfinderModel, profiles: dict | None,
+                       spec: dict | None) -> dict | None:
+    """Rewrite the pre-movement distribution to the given parameters.
+
+    `spec` carries mean and stDev as mu and sigma in log-seconds -- the
+    convention of both Pathfinder's logNorm row and Lovreglio's fits --
+    plus the truncation bounds. A falsy spec leaves the modules' own
+    distribution alone.
+    """
+    if not spec:
+        return None
+    curves = _premovement_curves(out, profiles)
+    if not curves:
+        logger.warning("no pre-movement curve found in [behaviors]; "
+                       "distribution left as exported")
+        return None
+    if len(curves) > 1:
+        logger.warning("behaviours reference %d different pre-movement "
+                       "curves %s; patching all of them", len(curves),
+                       sorted(curves))
+
+    rows = list(out.lookup("[distributions]"))
+    patched = []
+    for idx in sorted(curves):
+        if idx >= len(rows):
+            raise AssemblyError(
+                f"behaviour references distribution {idx} but the merged "
+                f"table has {len(rows)} rows")
+        row = rows[idx]
+        if '"logNorm"' not in row:
+            raise AssemblyError(
+                f"pre-movement curve {idx} is not a logNorm row but "
+                f"{row!r}; refusing to overwrite it")
+        new = row
+        for key, val in (("mean", spec["mean"]), ("stDev", spec["stDev"]),
+                         ("min", spec["min"]), ("max", spec["max"])):
+            new = re.sub(rf'"{key}":"[^"]*"', f'"{key}":"{val} s"', new)
+        rows[idx] = new
+        patched.append(idx)
+    out.raw["[distributions]"] = [f"{i}: {r}" for i, r in enumerate(rows)]
+    logger.info("pre-movement %s: mu %.3f, sigma %.3f, truncace "
+                "[%.1f; %.1f] s, median %.1f s (krivky %s)",
+                spec.get("name", "?"), spec["mean"], spec["stDev"],
+                spec["min"], spec["max"],
+                math.exp(spec["mean"]), patched)
+    return dict(spec)
 
 
 def _rebuild_behaviour(out: PathfinderModel, template: WagonModule,

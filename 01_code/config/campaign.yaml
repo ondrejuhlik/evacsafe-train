@@ -260,3 +260,118 @@ population:
       children: 0.20
       adults: 0.20
       seniors: 0.60
+
+# ============================================================
+# DOBA PRED POHYBEM
+# ============================================================
+# Byla to do 2026-09-11 KONSTANTA napric vsemi scenari, pritom MERENO na
+# 3000 bezich tvori 17,7 % RSET v prumeru a az 49,5 % u nejkratsich
+# souprav. Model tedy neumel odpovedet na otazku, kterou bezpecnostni
+# posudek klade: co kdyz se alarm zpozdi.
+#
+# ZDROJ: Lovreglio R., Kuligowski E., Gwynne S., Boyce K.: A
+# pre-evacuation database for use in egress simulations, Fire Safety
+# Journal 105 (2019) 107-128, a to VE VERZI CORRIGENDA (Fire Safety
+# Journal 108 (2019) 102829), ktere opravilo parametr "a" u vsech
+# lognormalnich fitu. Podklady jsou v 06_podklady.
+#
+# Lovregliovy parametry a, b jsou mu a sigma podkladoveho normalniho
+# rozdeleni v log-sekundach, tedy presne to, co Pathfinder v radku
+# logNorm ceka v mean a stDev. Overeno na business clusteru 1:
+# exp(4,586) = 98,1 s se shoduje s minutovym sloupcem clanku
+# exp(0,492) = 1,635 min.
+#
+# VYBER CLUSTERU. Kriteriem je stav osob a typ vyrozumeni, ne nazev
+# budovy. Osoby ve vlaku sedi a jsou v klidu, kdyz zazni alarm - proto
+# jsou vybrany clustery se sedicim obecenstvem (Assembly) a dopravni
+# clustery. Road Tunnel 1 a 2 zahrnuji cas na zastaveni vozidla, ktery
+# ve vlaku nema obdobu; Road Tunnel 3 je jediny tunelovy cluster merený
+# OD okamziku alarmu s vozidly uz stojicimi, takze je nejblizsi obdoba.
+#
+# NEPOUZITY clustery s "Alarm: none" (Business 2 WTC, Hotel 2 a 3):
+# medianem 327 az 724 s a p99,9 az 1,97 milionu sekund popisuji
+# vysokopodlazni budovy se spicimi lidmi. Pro vlak, kde cestujici okamzite
+# pozna, ze souprava stoji a zhaslo svetlo, to neni obdoba, a cap by
+# navic presahl max_time. Nejpomalejsi modelovanou variantou je proto
+# pozdni hlasova zprava.
+#
+# TRUNCACE JE ODVOZENA, ne zvolena: max je 99,9. percentil samotneho
+# fitu, takze pri 100 az 968 osobach na soupravu padne ocekavane maximum
+# tesne pod cap misto aby se na nem hromadilo. Puvodni fixni cap 120 s
+# rezal 13 % netruncovaneho rozdeleni a PreEvacmax lezel nad 119 s v 67 %
+# behu - cas posledni reakce urcoval cap, ne fit. Dolni hranice drzi
+# puvodnich 5 s, protoze sedici cestujici vstavajici pod pet sekund nikdo
+# nemeril; u varianty tunnel_alarm to rezne 3,4 % tahu, u ostatnich do
+# 0,2 %.
+premovement:
+  # Jitter kolem presetu. mu se posouva o +-jitter_mu (log-sekundy, tedy
+  # multiplikativne na medianu: 0,15 je asi +-16 %), sigma relativne.
+  jitter_mu: 0.15
+  jitter_sigma: 0.10
+
+  # VAHY, ZAMERNE NEROVNOMERNE. MERENO na 18 bezich: u varianty
+  # late_announcement ma RSET - PreEvacmax sd jen 31 s proti sd RSET
+  # 879 s, takze RSET je tam "posledni reakce plus konstanta" a
+  # geometrie do nej neprispiva skoro nicim - surogat by se z takoveho
+  # scenare o kongesci nenaucil nic. U tunnel_alarm zbyva 314 s z 417,
+  # tam signal zustava, protoze median 47 s znamena, ze vetsina lidi
+  # stale frontuje a jen ohon straguje.
+  #
+  # Rozhodujici neni sigma, ale jak dlouha je reakce PROTI dobe pohybu:
+  # kdyz median reakce prevysi dobu evakuace, fronta nevznikne vubec.
+  #
+  # Pomale varianty proto zustavaji jako stresovy roh, ne jako patina
+  # datasetu. Pri 100 scenarich to je asi 26/26/26/13/9.
+  weights:
+    pa_prompt: 3
+    pa_standard: 3
+    tunnel_alarm: 3
+    ship_alarm: 1.5
+    late_announcement: 1
+
+  variants:
+    pa_prompt:
+      source: "Lovreglio corrigendum Tab. 18, Assembly cluster 2"
+      note: "kino, alarm + hlasova zprava (AL+PV), Svedsko, UD, 1 podlazi"
+      mean: 3.429          # mu, log-sekundy -> median 30,8 s
+      stDev: 0.248
+      min: 14.3            # p0,1
+      max: 66.4            # p99,9
+
+    pa_standard:
+      source: "Lovreglio corrigendum Tab. 18, Assembly cluster 4"
+      note: "divadlo, hlasova zprava (PV), UK, UD, 3 podlazi"
+      mean: 3.935          # median 51,2 s
+      stDev: 0.427
+      min: 13.7
+      max: 191.4
+
+    tunnel_alarm:
+      source: "Lovreglio corrigendum Tab. 18, Road Tunnel cluster 3"
+      note: >
+        silnicni tunel, NL, UD, pozdni PV, MERENO od okamziku alarmu
+        s vozidly uz stojicimi - nejblizsi obdoba vlaku, protoze
+        neobsahuje cas na zastaveni vozidla
+      mean: 3.858          # median 47,4 s, ale sigma 1,236 -> siroky ohon
+      stDev: 1.236
+      min: 5.0             # p0,1 je pod 5 s, drzi se fyzikalni podlaha
+      max: 2159.3
+
+    ship_alarm:
+      source: "Lovreglio corrigendum Tab. 18, Miscellaneous cluster 2"
+      note: "vyletni lod, jen zvukovy alarm (AL) bez hlasove zpravy, UD"
+      mean: 4.741          # median 114,5 s
+      stDev: 1.078
+      min: 5.0
+      max: 3204.4
+
+    late_announcement:
+      source: "Lovreglio corrigendum Tab. 18, Road Tunnel cluster 2"
+      note: >
+        silnicni tunel, NL, UD, POZDNI hlasova zprava. Zahrnuje cas na
+        zastaveni vozidla, takze pro vlak je to horni odhad - coz je u
+        nejpomalejsi varianty zamerne konzervativni
+      mean: 5.313          # median 203,0 s
+      stDev: 0.961
+      min: 10.4
+      max: 3954.9

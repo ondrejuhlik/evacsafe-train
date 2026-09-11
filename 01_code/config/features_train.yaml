@@ -595,6 +595,49 @@ behavioral:
   - name: PreEvacmin
     unit: "s"
     kind: realized_stat
+  # ------------------------------------------------------------
+  # DOBA PRED POHYBEM - vzorkuje se od 2026-09-11
+  # ------------------------------------------------------------
+  # Parametry rozdeleni jsou VSTUPY modelu: pri inferenci je uzivatel
+  # zna (zvoli rezim vyrozumeni), kdezto PreEvac* nize jsou az jejich
+  # realizovanym dusledkem.
+  #
+  # ZDROJ: Lovreglio et al., Fire Safety Journal 105 (2019) 107-128,
+  # VE VERZI CORRIGENDA, Fire Safety Journal 108 (2019) 102829, ktere
+  # opravilo parametr "a" u vsech lognormalnich fitu. Varianty a vyber
+  # clusteru viz campaign.yaml premovement.
+  - name: PreEvacVariant
+    unit: "-"
+    kind: categorical
+    levels: [pa_prompt, pa_standard, tunnel_alarm, ship_alarm,
+             late_announcement]
+    source: "Lovreglio corrigendum Tab. 18; vyber clusteru dle typu
+      vyrozumeni a stavu osob"
+  - name: PreEvacMu
+    unit: "log(s)"
+    kind: scenario_param
+    range: [3.2, 5.6]
+    source: "Lovreglio corrigendum Tab. 18, parametr a lognormalu"
+    note: "mu podkladoveho normalu; exp(mu) je median reakce"
+  - name: PreEvacSigma
+    unit: "-"
+    kind: scenario_param
+    range: [0.20, 1.50]
+    source: "Lovreglio corrigendum Tab. 18, parametr b lognormalu"
+  - name: PreEvacMedian
+    unit: "s"
+    kind: scenario_param
+    range: [25.0, 245.0]
+    source: "exp(PreEvacMu); rozsah dle vybranych clusteru vcetne jitteru"
+  - name: PreEvacCap
+    unit: "s"
+    kind: scenario_param
+    range: [55.0, 4600.0]
+    source: >
+      99,9. percentil samotneho fitu. Odvozeny, ne zvoleny: puvodni
+      fixni cap 120 s rezal 13 % netruncovaneho rozdeleni a PreEvacmax
+      lezel nad 119 s v 67 % behu, takze cas posledni reakce urcoval cap
+      a ne fit.
   - name: PreEvacmean
     unit: "s"
     kind: realized_stat
@@ -606,7 +649,7 @@ behavioral:
   - name: PreEvacmax
     unit: "s"
     kind: realized_stat
-    range: [0.0, 900.0]
+    range: [0.0, 4600.0]
     source: "PD 7974-6"
     note: "Vstup do AnalyticalRSET. NEPROREZAVAT."
 
