@@ -176,6 +176,24 @@ def run_campaign(out_dir: Path, exe: str, mainclass: str, jobs: int,
             f"01_Simulace.py first"
         )
 
+    # Wall time uz spocitanych behu se cte z predchoziho runs.csv. Bez
+    # toho resume prepsal casy vsech behu na prazdno - po nahrade dvou
+    # scenaru zustaly casy jen u 60 z 3000 behu a naklady kampane uz
+    # nesly zpetne spocitat.
+    prior: dict[tuple[str, str], float] = {}
+    csv_path = out_dir / "runs.csv"
+    if csv_path.is_file():
+        try:
+            with csv_path.open(encoding="utf-8-sig", newline="") as fh:
+                for row in csv.DictReader(fh):
+                    try:
+                        prior[(row["Scenario"], row["Run"])] = float(
+                            row["WallSeconds"])
+                    except (KeyError, TypeError, ValueError):
+                        continue
+        except OSError as exc:                     # noqa: BLE001
+            logger.debug("predchozi runs.csv nelze precist: %s", exc)
+
     pending, done = [], []
     for model in models:
         summary = model.parent / f"{model.stem}_summary.txt"
@@ -183,9 +201,12 @@ def run_campaign(out_dir: Path, exe: str, mainclass: str, jobs: int,
         if parsed is None:
             pending.append(model)
         else:
+            scen = model.parent.parent.parent.name
+            run = model.parent.name
             done.append(RunResult(
-                model.parent.parent.parent.name, model.parent.name,
-                "cached", model=str(model), **parsed))
+                scen, run, "cached", model=str(model),
+                WallSeconds=prior.get((scen, run), float("nan")),
+                **parsed))
 
     logger.info("behu celkem %d: %d ke spusteni, %d uz hotovych",
                 len(models), len(pending), len(done))
