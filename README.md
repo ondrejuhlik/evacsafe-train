@@ -10,6 +10,8 @@ Toto je **vlaková** varianta. Tunelová varianta je hotová a publikovaná —
 v [`00_publikace/`](00_publikace/) jako referenční archiv. Prostředí je nové
 (jiná geometrie, jiný feature set), architektura pipeline stejná.
 
+**Aktuální stav a další krok: [`05_docs/stav.md`](05_docs/stav.md).**
+
 Zadání a věcná pravidla přenesená z tunelového projektu: [`CONTEXT.md`](CONTEXT.md).
 Konvence pro práci v repozitáři: [`CLAUDE.md`](CLAUDE.md).
 
