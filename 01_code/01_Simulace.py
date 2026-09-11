@@ -480,6 +480,16 @@ def sample_consist(rng: np.random.Generator, catalogue: dict,
 
 def build_parser():
     parser = base_parser(__doc__.strip().splitlines()[0])
+    parser.add_argument("--replace-scenarios", default=None,
+                        help="prelosovat jen uvedene scenare, napr. "
+                             "2016,2051. Ostatni zustanou nedotcene "
+                             "vcetne svych vystupu. Losuje se z jineho "
+                             "offsetu seedu, takze tahy jsou jine; nove "
+                             "seedy TEHOZ scenare nepomohou, kdyz je "
+                             "zavada vlastnosti konfigurace a ne behu")
+    parser.add_argument("--replace-offset", type=int, default=1,
+                        help="o kolik posunout seed pri prelosovani; "
+                             "zvys, kdyz i nove tahy selzou")
     parser.add_argument("--run", action="store_true",
                         help="po vygenerovani hned spustit simulace, tedy "
                              "navazat campaign_runner.py. Bez nej se jen "
@@ -573,8 +583,17 @@ def main(argv=None) -> int:
     out_dir = args.out_dir or (Path(paths["data"]["raw"]) / "scenarios")
 
     # MT19937 for the parametric variates, PCG64 for discrete composition.
-    param_rng = np.random.Generator(np.random.MT19937(camp["seed"]))
-    consist_rng = np.random.Generator(np.random.PCG64(camp["seed"]))
+    # Prelosovani: seed se posune, takze vsechny tahy jsou jine, ale
+    # generator zustava tentyz a kampan reprodukovatelna z (seed, offset).
+    replace = None
+    if args.replace_scenarios:
+        replace = {int(x) for x in args.replace_scenarios.replace(" ", "").split(",") if x}
+        logger.warning("prelosovavam scenare %s se seedem %d + offset %d; "
+                       "ostatni scenare a jejich vystupy zustavaji",
+                       sorted(replace), camp["seed"], args.replace_offset)
+    eff_seed = camp["seed"] + (args.replace_offset if replace else 0)
+    param_rng = np.random.Generator(np.random.MT19937(eff_seed))
+    consist_rng = np.random.Generator(np.random.PCG64(eff_seed))
     occ_rng = random.Random(camp["seed"])
     logger.info("RNG: MT19937(seed=%d) parametry, PCG64(seed=%d) skladba, "
                 "Random(seed=%d) obsazenost", camp["seed"], camp["seed"],
@@ -614,6 +633,16 @@ def main(argv=None) -> int:
 
     for i in range(camp["n_scenarios"]):
         scenario = 2000 + i
+        if replace is not None and scenario not in replace:
+            # Tahy se MUSI provest i pro preskocene scenare, aby zustala
+            # posloupnost generatoru stejna jako pri plne kampani - jinak
+            # by se prelosovanim zmenily i scenare, ktere mely zustat.
+            _ = {name: draw(param_rng, lo, hi, dist, expo)
+                 for name, (lo, hi, dist, expo) in ranges.items()}
+            _ = sample_consist(consist_rng, catalogue, camp["min_wagons"],
+                               camp["max_wagons"], camp["composition"])
+            _ = sample_population_mix(param_rng, camp["population"])
+            continue
         drawn = {name: draw(param_rng, lo, hi, dist, expo)
                  for name, (lo, hi, dist, expo) in ranges.items()}
         consist = sample_consist(consist_rng, catalogue,
@@ -765,6 +794,21 @@ def main(argv=None) -> int:
         for key in row:
             if key not in fields:
                 fields.append(key)
+    # Prelosovani ma NAHRADIT radky, ne manifest prepsat: zbyle scenare
+    # maji na disku hotove vysledky a prijit o svuj zaznam nesmi.
+    if replace is not None and manifest.is_file():
+        with manifest.open(encoding="utf-8-sig", newline="") as fh:
+            kept = [r for r in csv.DictReader(fh)
+                    if int(r.get("Scenario", -1)) not in replace]
+        fields = list(dict.fromkeys(
+            [k for r in kept for k in r] + list(fields)))
+        rows = sorted(kept + rows, key=lambda r: int(r["Scenario"]))
+        logger.info("manifest: %d radku zachovano, %d nahrazeno",
+                    len(kept), len(rows) - len(kept))
+        backup = manifest.with_suffix(".csv.bak")
+        backup.write_bytes(manifest.read_bytes())
+        logger.info("zaloha puvodniho manifestu: %s", backup)
+
     with manifest.open("w", encoding="utf-8", newline="") as fh:
         writer = csv.DictWriter(fh, fieldnames=fields, restval="")
         writer.writeheader()
