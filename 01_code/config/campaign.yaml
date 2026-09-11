@@ -309,6 +309,32 @@ premovement:
   jitter_mu: 0.15
   jitter_sigma: 0.10
 
+  # CO JE A CO NENI OBHAJITELNE
+  #
+  # Obhajitelne bez vyhrad: parametry jsou opsane z recenzovane databaze
+  # ve verzi corrigenda, prevod na Pathfinder je overeny aritmeticky,
+  # a kazda varianta nese cluster, pocet datovych bodu i R2, takze si to
+  # oponent dohleda.
+  #
+  # Co je NASE uvaha a da se napadnout:
+  #   1. VYBER ANALOGIE. Lovreglio zadny vlakovy cluster nema. Vybrali
+  #      jsme podle stavu osob a typu vyrozumeni (sedici obecenstvo,
+  #      dopravni prostredky), coz je spravna osa, ale je to nase
+  #      odvozeni, ne tvrzeni clanku. Nejblizsi zeleznicni zaznam,
+  #      Miscellaneous 6 Metro Station, jsme NEPOUZILI: ma jen 4 datove
+  #      body a prazdne pole Alarm, a stanice znamena stojici a mobilni
+  #      lidi, ne sedici cestujici. Duvod je zapsany, aby nevypadal jako
+  #      prehlednuti.
+  #   2. TRUNCACE. Lovregliovy fity jsou netruncovane; Pathfinder hranice
+  #      vyzaduje. Cap je odvozen z fitu (p99,9), dolni hranice 5 s je
+  #      fyzikalni uvaha a u tunnel_alarm rezne 3,4 % tahu.
+  #   3. JITTER +-0,15 v mu je nastroj navrhu experimentu, ne mereni.
+  #      Oporu ma v tom, ze bodove odhady jsou nejiste (R2 0,399 u
+  #      tunnel_alarm), ale velikost jitteru z R2 odvozena NENI.
+  #   4. VAHY nize nejsou tvrzeni o frekvenci vyskytu v provozu. Je to
+  #      rozvrzeni datasetu; nikdo nesmi cist "9 % incidentu ma pozdni
+  #      vyrozumeni".
+  #
   # VAHY, ZAMERNE NEROVNOMERNE. MERENO na 18 bezich: u varianty
   # late_announcement ma RSET - PreEvacmax sd jen 31 s proti sd RSET
   # 879 s, takze RSET je tam "posledni reakce plus konstanta" a
@@ -332,6 +358,10 @@ premovement:
   variants:
     pa_prompt:
       source: "Lovreglio corrigendum Tab. 18, Assembly cluster 2"
+      data_points: 507
+      r2_lognormal: 0.888
+      fit_note: >
+        lognormal je v remize s nejlepsim fitem (loglogistic 0,889, odstup 0,001)
       note: "kino, alarm + hlasova zprava (AL+PV), Svedsko, UD, 1 podlazi"
       mean: 3.429          # mu, log-sekundy -> median 30,8 s
       stDev: 0.248
@@ -340,6 +370,10 @@ premovement:
 
     pa_standard:
       source: "Lovreglio corrigendum Tab. 18, Assembly cluster 4"
+      data_points: 15
+      r2_lognormal: 1.000
+      fit_note: >
+        lognormal je nejlepsi fit, ale jen 15 datovych bodu - R2 1,000 na patnacti bodech je spis znamka pretizeni fitu nez sily podkladu
       note: "divadlo, hlasova zprava (PV), UK, UD, 3 podlazi"
       mean: 3.935          # median 51,2 s
       stDev: 0.427
@@ -348,6 +382,10 @@ premovement:
 
     tunnel_alarm:
       source: "Lovreglio corrigendum Tab. 18, Road Tunnel cluster 3"
+      data_points: 161
+      r2_lognormal: 0.399
+      fit_note: >
+        NEJSLABSI FIT ze vsech vybranych, i kdyz lognormal je z ctyr rodin nejlepsi. Zaroven ale druhy nejvetsi vzorek - rozptyl dat je velky, ne fit spatne zvoleny
       note: >
         silnicni tunel, NL, UD, pozdni PV, MERENO od okamziku alarmu
         s vozidly uz stojicimi - nejblizsi obdoba vlaku, protoze
@@ -359,6 +397,10 @@ premovement:
 
     ship_alarm:
       source: "Lovreglio corrigendum Tab. 18, Miscellaneous cluster 2"
+      data_points: 28
+      r2_lognormal: 0.998
+      fit_note: >
+        lognormal nejlepsi fit, maly vzorek
       note: "vyletni lod, jen zvukovy alarm (AL) bez hlasove zpravy, UD"
       mean: 4.741          # median 114,5 s
       stDev: 1.078
@@ -367,6 +409,10 @@ premovement:
 
     late_announcement:
       source: "Lovreglio corrigendum Tab. 18, Road Tunnel cluster 2"
+      data_points: 32
+      r2_lognormal: 0.751
+      fit_note: >
+        lognormal je zde NEJSLABSI ze ctyr rodin (Weibull 0,776, Gamma 0,771), odstup 0,025. Pathfinder jinou rodinu nenabizi, takze je to znama aproximace, ne volba
       note: >
         silnicni tunel, NL, UD, POZDNI hlasova zprava. Zahrnuje cas na
         zastaveni vozidla, takze pro vlak je to horni odhad - coz je u
