@@ -1,6 +1,6 @@
 # Stav projektu — kde navázat
 
-Stav k **11. 9. 2026**. Tenhle soubor je jediné místo, kde je zapsané, co
+Stav k **14. 9. 2026**. Tenhle soubor je jediné místo, kde je zapsané, co
 právě běží a co je otevřené. Detaily *proč* jsou v commit messages a
 v komentářích konfigurací — tady je jen orientace a další krok.
 
@@ -8,19 +8,18 @@ v komentářích konfigurací — tady je jen orientace a další krok.
 
 ## Další krok
 
-Kampaň **v2 je vygenerovaná, ale nespuštěná**:
+Kampaň **v2 doběhla**, dataset je v `03_data/02_processed_v2` a **EDA je
+hotová** — závěry v [`eda_v2.md`](eda_v2.md). Než se pustí `03_Build` a
+`04_Train`, je třeba:
 
-```bash
-python 01_code/campaign_runner.py --out-dir 03_data/00_raw/scenarios_v2
-python 01_code/02_Dataset.py --campaign-dir 03_data/00_raw/scenarios_v2 \
-                             --out-dir 03_data/02_processed_v2
-```
+1. opravit deklarované rozsahy `LenWagon`, `WidthAisle` a strop `CountOcc`
+   ve `features_train.yaml` — validace by jinak odmítla vlastní data,
+2. přepsat `mc_floor_pct` z 1,7 na 2,6 % (po variantách 1,7–1,9 / 3,4–3,6),
+3. rozhodnout, co s tím, že u 48 scénářů RSET nenese geometrii (doba před
+   pohybem 89–94 % RSET) — váhy variant pro v3 a kotva
+   `AnalyticalPreEvacMax`.
 
-Odhad 13–17 h při `jobs 5`, ~225 GB. Runner umí resume — po přerušení
-dopočítá jen to, co chybí, a běh přeskočí jen když jeho summary existuje
-**a dá se přečíst**.
-
-Po ní přijde na řadu **EDA**, na kterou se zatím nesáhlo.
+Pak XGBoost baseline na RSET a t(90 %); MLP až po rozšíření kampaně.
 
 ---
 
@@ -49,11 +48,32 @@ Scénáře 2016 a 2051 byly přelosovány: měly exity podél soupravy a
 zasekávaly lidi v čelním voze ve všech 30 bězích. Náhrada je slabší než
 původní scénáře (viz commit), pokrytí 14–16 vozů kleslo z 21 na 19.
 
-### Kampaň v2 — připravená, nespuštěná
+### Kampaň v2 — hotová
 
 `03_data/00_raw/scenarios_v2`. Totéž plus **variabilní reakční doba** dle
 Lovreglia (corrigendum), 5 variant s vahami 3/3/3/1,5/1 →
-31/21/24/15/9 scénářů.
+31/21/24/15/9 scénářů. Čas solveru 70 h, 3000 běhů, 0 zaseknutých.
+
+První průchod měl 32 vadných běhů ve třech scénářích, nahrazeny 14. 9.:
+
+- **2088** selhal 30/30 stejným mechanismem jako 2016 a 2051 v v1
+  (zadní vůz `back_2`, oba exity podél soupravy, 10–16 osob uvízlo ve
+  vlastním voze). Přelosován `--replace-scenarios 2088`; náhrada je
+  třináctivozová (602 osob, opět exity podél, zadní zavřený) a prošla
+  30/30. Pokrytí 14–16 vozů kleslo z 21 na 20 scénářů.
+- **2013 r19** (4 osoby v uličce 0,53 m) a **2036 r27** (13 osob na holé
+  lávce 60 m za soupravou) byly ojedinělé záseky řídicího algoritmu,
+  1 z 30. Přelosovány jen tyto běhy: `--replace-runs 2013:r19,2036:r27`,
+  nové RSET leží uvnitř rozptylu scénáře.
+
+Staré výstupy jsou odložené v `scenarios_v2/_replaced/`, mimo glob
+runneru i datasetu, a co, kdy a s jakým seedem se nahradilo, je
+v `scenarios_v2/replacements.csv`. Kontrola po kampani: `NotCompleted`
+musí být přesně 2 × počet vozů `oospo` v soupravě.
+
+Ze sedmi zbylých scénářů s exity podél soupravy neselhal žádný — mez
+záseku není z geometrie předvídatelná, kontrola po každé kampani je
+proto povinná.
 
 ---
 
@@ -65,7 +85,6 @@ Lovreglia (corrigendum), 5 variant s vahami 3/3/3/1,5/1 →
   `03` má dopočítat 21 derivovaných features včetně kotvy `AnalyticalRSET`,
   prořezat korelovanou sadu a použít `validation_wagon_counts: [8, 16]`
   na held-out split.
-- EDA nad datasetem v1 (nebo v2, až doběhne).
 
 **Menší:**
 
@@ -80,7 +99,7 @@ Lovreglia (corrigendum), 5 variant s vahami 3/3/3/1,5/1 →
   room, výškové údaje nejsou vlastnost navmeshe) nebo jsou režimové
   konstanty (`EgressMode`, `PlatformHeight`).
 - `mc_floor_pct: 1,7 %` u cíle `rset` je spočítané ze dvou scénářů;
-  přepočítat na celé kampani.
+  na celé v2 vychází 2,6 % (viz `eda_v2.md`), do YAML zatím nezapsáno.
 - Prostředí: `pandas` vypisuje při každém importu chyby o `numexpr`
   a `bottleneck` zkompilovaných proti NumPy 1.x. Funguje, ale zaplevelí
   log — spraví `pip install -U numexpr bottleneck`.
