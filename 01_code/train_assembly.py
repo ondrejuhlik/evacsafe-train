@@ -380,12 +380,18 @@ RESAMPLED_OCCUPANT_KEYS = ("OccProfile.MAXVEL",)
 
 
 def write_run_variants(model_path: Path, n_runs: int, seed: int,
-                       out_dir: Path | None = None) -> list[Path]:
+                       out_dir: Path | None = None,
+                       runs: Iterable[int] | None = None) -> list[Path]:
     """Write `n_runs` Monte Carlo variants of one scenario model.
 
     Each variant gets a fresh unique rseed and orientSeed for every
     occupant, and has the materialised MAXVEL removed so the profile's
     speed distribution is drawn again.
+
+    `runs` restricts the output to the given run numbers (1-based) so a
+    single deadlocked run can be redrawn in place with another `seed`;
+    the run keeps its number and directory, only its per-occupant seeds
+    change. Default is every run from 1 to `n_runs`.
 
     The two edits do different work, measured. rseed alone already varies
     the pre-movement time, which is drawn from [distributions] at run time,
@@ -418,8 +424,15 @@ def write_run_variants(model_path: Path, n_runs: int, seed: int,
     base = out_dir or model_path.parent / "runs"
     stem = model_path.stem
     written: list[Path] = []
-    for run in range(1, n_runs + 1):
-        rng = random.Random((seed, run, stem).__hash__() & 0xFFFFFFFF)
+    selected = sorted(set(runs)) if runs is not None else range(1, n_runs + 1)
+    for run in selected:
+        if not 1 <= run <= n_runs:
+            raise AssemblyError(f"run {run} outside 1..{n_runs}")
+        # A string seed is hashed with SHA-512 inside Random, so the
+        # variant is the same in every process. The earlier tuple hash
+        # included a str and was salted per interpreter (PYTHONHASHSEED),
+        # which made the per-occupant seeds unreproducible from the log.
+        rng = random.Random(f"{seed}:{run}:{stem}")
         out_rows = []
         for row in rows:
             for key in RESAMPLED_OCCUPANT_KEYS:
@@ -449,7 +462,7 @@ def write_run_variants(model_path: Path, n_runs: int, seed: int,
             "[]", encoding="utf-8")
         written.append(target)
     logger.info("%s: %d Monte Carlo behu (novy rseed a orientSeed, MAXVEL "
-                "pretazen z profilu)", stem, n_runs)
+                "pretazen z profilu), seed %d", stem, len(written), seed)
     return written
 
 

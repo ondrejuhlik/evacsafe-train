@@ -57,8 +57,10 @@ import csv
 import logging
 import math
 import re
+import shutil
 import statistics
 import random
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -171,6 +173,104 @@ def print_plan(rows: list[dict]) -> None:
                   or r.get("ExitBehindAvailable") == 0.0)
     logger.info("  zablokovany exit v %d z %d scenaru (%.0f %%)",
                 blocked, n, 100 * blocked / n)
+
+
+#: Retired outputs of replaced scenarios and runs go here. Outside the
+#: `*/runs/rNN/*_rNN.txt` glob of campaign_runner and 02_Dataset, so a
+#: retired run is neither executed again nor read into the dataset, but
+#: its summary, s_doors and stuck report stay for the record.
+REPLACED_DIR = "_replaced"
+
+#: One row per replaced scenario or run, appended, never rewritten.
+REPLACEMENTS_CSV = "replacements.csv"
+
+
+def retire_outputs(path: Path, out_dir: Path, tag: str) -> Path | None:
+    """Move an old scenario or run directory under `_replaced/`.
+
+    The runner treats any run whose summary exists and parses as finished,
+    so leaving the old outputs in place would make it inherit the results
+    of a geometry that no longer exists. Moving instead of deleting keeps
+    the deadlocked runs as forensic material.
+    """
+    if not path.exists():
+        return None
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    dest = out_dir / REPLACED_DIR / f"{tag}_{stamp}"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(path), str(dest))
+    logger.info("stare vystupy %s odlozeny do %s", path.name, dest)
+    return dest
+
+
+def record_replacements(out_dir: Path, rows: list[dict]) -> None:
+    """Append what was replaced, with what seed, and where the old went."""
+    if not rows:
+        return
+    path = out_dir / REPLACEMENTS_CSV
+    fields = ["When", "Scenario", "Run", "Kind", "Seed", "Offset", "RetiredTo"]
+    new_file = not path.is_file()
+    with path.open("a", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=fields, restval="")
+        if new_file:
+            writer.writeheader()
+        writer.writerows(rows)
+    logger.info("zaznam nahrad: %s (+%d)", path, len(rows))
+
+
+def parse_run_spec(spec: str) -> list[tuple[int, int]]:
+    """'2013:r19,2036:r27' -> [(2013, 19), (2036, 27)]."""
+    out = []
+    for item in spec.replace(" ", "").split(","):
+        if not item:
+            continue
+        scen, _, run = item.partition(":")
+        if not run:
+            raise ValueError(f"run spec {item!r} must look like 2013:r19")
+        out.append((int(scen), int(run.lstrip("rR"))))
+    return out
+
+
+def replace_runs(out_dir: Path, specs: list[tuple[int, int]], camp: dict,
+                 offset: int) -> int:
+    """Redraw the per-occupant seeds of single runs, in place.
+
+    For a run that deadlocked while its 29 siblings did not, the fault is
+    the draw, not the configuration, so the scenario model stays and only
+    the run variant is rewritten from a shifted seed. The run keeps its
+    number so the campaign stays at runs_per_scenario per scenario.
+    """
+    n_runs = camp["runs_per_scenario"]
+    records, failures = [], 0
+    for scenario, run in specs:
+        i = scenario - 2000
+        model = out_dir / f"{scenario}" / f"{scenario}.txt"
+        if not model.is_file():
+            logger.error("scenar %d: model %s neexistuje", scenario, model)
+            failures += 1
+            continue
+        # Seed of the original variants is camp seed + i; shifted by a
+        # separate stride so it cannot collide with a replaced SCENARIO
+        # (seed + offset) nor with a neighbouring scenario (seed + i + 1).
+        seed = camp["seed"] + i + 1000 * offset
+        retired = retire_outputs(model.parent / "runs" / f"r{run:02d}",
+                                 out_dir, f"{scenario}_r{run:02d}")
+        try:
+            written = write_run_variants(model, n_runs, seed, runs=[run])
+        except AssemblyError as exc:
+            logger.error("scenar %d beh r%02d: %s", scenario, run, exc)
+            failures += 1
+            continue
+        logger.warning("scenar %d beh r%02d prelosovan se seedem %d -> %s",
+                       scenario, run, seed, written[0])
+        records.append({
+            "When": datetime.now().isoformat(timespec="seconds"),
+            "Scenario": scenario, "Run": f"r{run:02d}", "Kind": "run",
+            "Seed": seed, "Offset": offset,
+            "RetiredTo": str(retired) if retired else "",
+        })
+    record_replacements(out_dir, records)
+    return failures
 
 
 def load_campaign(path: Path) -> dict:
@@ -528,6 +628,15 @@ def build_parser():
     parser.add_argument("--replace-offset", type=int, default=1,
                         help="o kolik posunout seed pri prelosovani; "
                              "zvys, kdyz i nove tahy selzou")
+    parser.add_argument("--replace-runs", default=None,
+                        help="prelosovat jen uvedene BEHY existujicich "
+                             "scenaru, napr. 2013:r19,2036:r27. Model "
+                             "scenare zustava, beh dostane nove rseed a "
+                             "orientSeed ze seedu posunuteho o "
+                             "1000 x --replace-offset. Pro beh, ktery se "
+                             "zasekl sam, zatimco zbylych 29 ne; kdyz "
+                             "selhavaji vsechny behy, pouzij "
+                             "--replace-scenarios")
     parser.add_argument("--run", action="store_true",
                         help="po vygenerovani hned spustit simulace, tedy "
                              "navazat campaign_runner.py. Bez nej se jen "
@@ -619,6 +728,27 @@ def main(argv=None) -> int:
         return 1
 
     out_dir = args.out_dir or (Path(paths["data"]["raw"]) / "scenarios")
+
+    if args.replace_runs:
+        specs = parse_run_spec(args.replace_runs)
+        logger.warning("prelosovavam behy %s, offset %d; modely scenaru "
+                       "zustavaji",
+                       ", ".join(f"{sc}:r{r:02d}" for sc, r in specs),
+                       args.replace_offset)
+        if args.dry_run:
+            return 0
+        failures = replace_runs(out_dir, specs, camp, args.replace_offset)
+        if failures:
+            return 1
+        if not args.replace_scenarios:
+            if args.run:
+                import campaign_runner
+                logger.info("navazuji simulace (campaign_runner)")
+                return campaign_runner.main(["--out-dir", str(out_dir)])
+            logger.info("behy prepsany, ale NESPUSTENE. Runner je dopocita:")
+            logger.info("    python 01_code/campaign_runner.py --out-dir %s",
+                        out_dir)
+            return 0
 
     # MT19937 for the parametric variates, PCG64 for discrete composition.
     # Prelosovani: seed se posune, takze vsechny tahy jsou jine, ale
@@ -755,6 +885,16 @@ def main(argv=None) -> int:
             continue
 
         target = out_dir / f"{scenario}" / f"{scenario}.txt"
+        if replace is not None:
+            # Without this the runner would take the old summaries as
+            # finished runs of the NEW geometry.
+            retired = retire_outputs(target.parent, out_dir, str(scenario))
+            record_replacements(out_dir, [{
+                "When": datetime.now().isoformat(timespec="seconds"),
+                "Scenario": scenario, "Run": "", "Kind": "scenario",
+                "Seed": eff_seed, "Offset": args.replace_offset,
+                "RetiredTo": str(retired) if retired else "",
+            }])
         try:
             # `profiles` is not optional in practice. Without it assemble
             # skips the profile-to-behaviour pairing, and the modules are
