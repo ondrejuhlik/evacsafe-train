@@ -20,7 +20,7 @@ run:
   # Kolik scenaru vygenerovat. Kazdy scenar je jedna geometrie a jedno
   # obsazeni; opakovane behy tehoz scenaru se resi az v 02_Dataset.py,
   # protoze GroupKFold se dela podle Scenario.
-  n_scenarios: 100
+  n_scenarios: 400
 
   # Seed. Reprodukovatelnost cele kampane visi na nem, takze se zapisuje
   # do manifestu ke kazdemu radku.
