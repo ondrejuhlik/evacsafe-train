@@ -618,6 +618,11 @@ def sample_consist(rng: np.random.Generator, catalogue: dict,
 
 def build_parser():
     parser = base_parser(__doc__.strip().splitlines()[0])
+    # base_parser defaults --seed to 42, which made `args.seed is not None`
+    # always true and silently overrode run.seed in campaign.yaml: v3 was
+    # generated twice with seed 43 in the file and came out with 42. None
+    # here means "take the file"; an explicit --seed still wins.
+    parser.set_defaults(seed=None)
     parser.add_argument("--replace-scenarios", default=None,
                         help="prelosovat jen uvedene scenare, napr. "
                              "2016,2051. Ostatni zustanou nedotcene "
