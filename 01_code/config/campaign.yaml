@@ -24,7 +24,7 @@ run:
 
   # Seed. Reprodukovatelnost cele kampane visi na nem, takze se zapisuje
   # do manifestu ke kazdemu radku.
-  seed: 42
+  seed: 43
 
   # Delka soupravy. 16 je maximum pro vysokorychlostni soupravy v EU.
   #
