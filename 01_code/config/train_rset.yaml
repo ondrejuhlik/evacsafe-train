@@ -53,8 +53,13 @@ models:
 
   xgboost:
     enabled: true
-    objective: "reg:pseudohubererror"
-    huber_slope: 10.0
+    # MERENO 2026-10-13 na v2: "reg:pseudohubererror" s huber_slope 10
+    # DIVERGUJE - predikce v milionech s, early stopping se nespustil
+    # (best iteration 1999 ve vsech foldech). Pri cilech v radu 10^2-10^3 s
+    # je hessian pseudo-Huberu u velkych rezidui temer nulovy a vahy listu
+    # exploduji. Robustnost k outlierum dava i MAE cil, ktery pouzil
+    # publikovany tunelovy model (00_publikace/code/XGBoost_RSET.py:107).
+    objective: "reg:absoluteerror"
     n_estimators: 2000
     learning_rate: 0.03
     max_depth: 8

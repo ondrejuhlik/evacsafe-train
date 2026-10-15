@@ -72,8 +72,11 @@ geometry_rolling_stock:
   - name: LenWagon
     unit: "m"
     kind: measured_geom
-    range: [26.45, 26.85]
-    source: "Viaggio Comfort - delka pres narazniky 26 850 / 26 500 / 26 450 mm"
+    range: [23.59, 26.85]
+    source: >
+      Dolni mez MERENA z modulu ICE3neo (02_model/ICE3neo): 23,598-24,471 m,
+      viz eda_v2.md bod 4. Horni mez Viaggio Comfort - delka pres narazniky
+      26 850 / 26 500 / 26 450 mm. TODO normativni kotva dolni meze.
   - name: WidthWagon
     unit: "m"
     kind: measured_geom
@@ -96,8 +99,11 @@ geometry_rolling_stock:
   - name: WidthAisle
     unit: "m"
     kind: measured_geom
-    range: [0.55, 1.20]
-    source: "Viaggio Comfort - pruchod 1 100 mm; TSI LOC+PAS pruchodne profily"
+    range: [0.53, 1.20]
+    source: >
+      Dolni mez MERENA z modulu ICE3neo: 0,53 m ve vsech modulech (eda_v2.md
+      bod 4). Horni mez Viaggio Comfort - pruchod 1 100 mm; TSI LOC+PAS
+      pruchodne profily. TODO normativni kotva dolni meze.
     note: >
       KLICOVA FEATURE. Jednorozmerne hrdlo - u soupravy dominantni
       kongesni rezim, obdoba Lanes v tunelu, ale fyzikalne prisnejsi.
@@ -425,8 +431,12 @@ occupancy:
   - name: CountOcc
     unit: "persons"
     kind: scenario_param
-    range: [10, 900]
-    source: "kapacita soupravy x LoadFactor"
+    range: [10, 970]
+    source: >
+      kapacita soupravy x LoadFactor (LoadFactor <= 1). Strop 970 = kapacita
+      sedadel 16vozove soupravy slozene z modulu ICE3neo, MERENO
+      (CountSeatsTotal max v kampanich v1 i v2). Puvodni 900 odmital data
+      (v1 max 968, v2 max 929).
     note: "MVP pozaduje vliv obsazenosti jako vystup - prvotridni feature."
   - name: LoadFactor
     unit: "-"
@@ -712,6 +722,19 @@ derived_physics:
     kind: derived
     formula: "PreEvacmax / AnalyticalRSET"
     note: "Podil pre-evakuacni faze na celkovem case."
+  - name: AnalyticalPreEvacMax
+    unit: "s"
+    kind: derived
+    formula: >
+      kvantil 1 - 1/(CountOcc + 1) lognormalu (PreEvacMu, PreEvacSigma)
+      truncovaneho na [dolni mez varianty, PreEvacCap]
+    source: "eda_v2.md bod 6 - predikuje realizovane PreEvacmax s rho 0,994"
+    note: >
+      Ocekavane maximum doby pred pohybem ze VSTUPU (rozdeleni a pocet
+      osob), na rozdil od PreEvacmax, ktere je realizaci jednoho behu.
+      Realizace vychazi o 3-13 % vyssi. Dolni mez se bere z campaign.yaml
+      premovement.variants.min bez jitteru; na horni kvantil ma vliv
+      zanedbatelny. NEPROREZAVAT.
   # ----------------------------------------------------------
 
   - name: BottleneckRatio
@@ -836,10 +859,13 @@ targets:
     # Chyba modelu se tedy porovnava s podlahou ~1,7 %, ne s nulou. Kdyz
     # model trefi RSET na ~2 %, vytahl z dat vse predikovatelne;
     # pozadovat vic znamena ucit se Monte Carlo sum.
-    mc_floor_pct: 1.7
+    mc_floor_pct: 2.6
     mc_floor_note: >
-      Standardni chyba scenaroveho prumeru pri 30 bezich. Merene na
-      dvou scenarich; prepocitat, az bude cela kampan hotova.
+      Standardni chyba scenaroveho prumeru pri 30 bezich, median pres celou
+      kampan v2 (eda_v2.md bod 2): p90 4,44 %, max 6,12 %. Zavisi na
+      variante reakce - rychle (pa_prompt, pa_standard) 1,7-1,9 %, pomale
+      (tunnel_alarm, ship_alarm, late_announcement) 3,4-3,6 %. Puvodnich
+      1,7 % bylo merenych na dvou scenarich.
 
   # Nejstabilnejsi bod krivky, veden jako PRUVODNI diagnostika, ne misto
   # RSET. Kdyz model trefi t(90 %) a mine RSET, chyba je v opozdilci, ne

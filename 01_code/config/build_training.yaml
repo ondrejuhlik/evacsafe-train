@@ -1,0 +1,57 @@
+# ============================================================
+# build_training.yaml - vstupy a pravidla pro 03_Build_Training_Data.py
+#
+# Prahy a rozsahy sem NEPATRI - ty jsou v features_train.yaml a cte je
+# data_validation.py (CLAUDE.md, pravidlo 1). Tady je jen to, ktere
+# kampane se skladaji a jak se z nich vybiraji features.
+# ============================================================
+
+# Vystup: 03_data/03_training/<tag>/, kde tag je spojeni kampani ("v2",
+# "v1+v2"). 03_data git neprochazi.
+output_dir: 03_data/03_training
+
+campaigns:
+  v1:
+    dataset: 03_data/02_processed/unified_dataset.parquet
+    # Kampan v1 parametry reakce v datasetu NEMA - byla jedna, konstantni
+    # pro vsechny scenare. Hodnoty dle 05_docs/stav.md (kampan v1): vlastni
+    # kalibrace modulu, ZADNA z Lovregliovych variant. Proto ji stav.md
+    # vede jako samostatnou kampan, ne doplnek v2 - slucuje se jen jako
+    # experiment, vzdy s temito parametry jako vstupem modelu.
+    premovement_fill:
+      PreEvacVariant: v1_module_calibration
+      PreEvacMu: 4.0
+      PreEvacSigma: 0.7
+      PreEvacMin: 5.0
+      PreEvacCap: 120.0
+  v2:
+    dataset: 03_data/02_processed_v2/unified_dataset.parquet
+    # Parametry reakce jsou ve sloupcich datasetu; dolni mez truncace se
+    # bere z campaign.yaml premovement.variants.<varianta>.min.
+    premovement_fill: null
+
+# Kampane bez prepinace --campaigns. Hlavni cislo je z v2 (citovatelny
+# rezim reakce dle Lovreglia), v1+v2 je srovnavaci experiment.
+default_campaigns: [v2]
+
+features:
+  # Kandidati = vsechny features z features_train.yaml, ktere v datasetu
+  # po dopocitani existuji. Tyto se z kandidatu vyrazuji ZAMERNE:
+  exclude:
+    TrainOffsetRatio: "vzorkovaci knoflik; do modelu patri az DistExitAhead / DistExitBehind (features_train.yaml)"
+    LoadFactor: "cil vzorkovani; trenuje se na LoadFactorRealised (features_train.yaml)"
+    CongestionPenalty: "odvozena z cile RSET - jen stratifikace, nikdy vstup"
+  # Kategorialni features se nekoduji: rozdeleni reakce nesou spojite
+  # PreEvacMu / PreEvacSigma / PreEvacCap a skladbu podily Ratio*. Nazvy
+  # variant a mixu zustavaji jako metadata pro cteni vysledku po skupinach.
+  encode_categorical: false
+  # NEPROREZAVAT (features_train.yaml) - pri korelacnim prorezavani se
+  # drzi prednostne, ostatni features se proti nim vyrazuji.
+  protected: [AnalyticalRSET, AnalyticalPreEvacMax, PreEvacmax, WSmin, DistWSmin]
+
+# Held-out: cele scenare s realnymi formacemi ICE3neo, viz campaign.yaml
+# run.validation_wagon_counts. POZOR: 16 vozu je horni mez rozsahu, takze
+# held-out 16vozova souprava je pro model EXTRAPOLACE v delce a obsazenosti
+# (trenink konci na 15 vozech). Metriky held-out se proto vykazuji zvlast
+# po poctu vozu.
+holdout_rule: validation_wagon_counts

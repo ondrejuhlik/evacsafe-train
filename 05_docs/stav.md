@@ -1,6 +1,6 @@
 # Stav projektu — kde navázat
 
-Stav k **14. 9. 2026**. Tenhle soubor je jediné místo, kde je zapsané, co
+Stav k **13. 10. 2026**. Tenhle soubor je jediné místo, kde je zapsané, co
 právě běží a co je otevřené. Detaily *proč* jsou v commit messages a
 v komentářích konfigurací — tady je jen orientace a další krok.
 
@@ -8,18 +8,22 @@ v komentářích konfigurací — tady je jen orientace a další krok.
 
 ## Další krok
 
-Kampaň **v2 doběhla**, dataset je v `03_data/02_processed_v2` a **EDA je
-hotová** — závěry v [`eda_v2.md`](eda_v2.md). Než se pustí `03_Build` a
-`04_Train`, je třeba:
+**XGBoost baseline na RSET a t(90 %) je hotový** — výsledky a jejich čtení
+v [`baseline_xgb.md`](baseline_xgb.md). Na v2 (split podle skladby
+soupravy): scénářová MAPE RSET 8,5 % v CV, 4,4 % na held-out formacích
+8 a 16 vozů, kotva sama 17,6 %; release gates nesplněny. Slabé místo je
+režim s frontami (rychlé varianty 15,5 %), který se zlepšuje s počtem
+scénářů (v1+v2: 8,1 %). Proto:
 
-1. opravit deklarované rozsahy `LenWagon`, `WidthAisle` a strop `CountOcc`
-   ve `features_train.yaml` — validace by jinak odmítla vlastní data,
-2. přepsat `mc_floor_pct` z 1,7 na 2,6 % (po variantách 1,7–1,9 / 3,4–3,6),
-3. rozhodnout, co s tím, že u 48 scénářů RSET nenese geometrii (doba před
-   pohybem 89–94 % RSET) — váhy variant pro v3 a kotva
-   `AnalyticalPreEvacMax`.
+1. spustit kampaň v3 (400 scénářů vygenerováno 2. 10., `scenarios_v3.zip`)
+   a trénink zopakovat,
+2. oversampling v `train_rset.yaml` vypnout, dokud nebudou prahy změřené —
+   ve všech srovnáních škodí,
+3. diagnostika t(90 %), který je horší než RSET.
 
-Pak XGBoost baseline na RSET a t(90 %); MLP až po rozšíření kampaně.
+Z předchozího kroku je hotové: rozsahy `LenWagon`, `WidthAisle`, `CountOcc`
+podle modulů, `mc_floor_pct` 2,6 %, kotva `AnalyticalPreEvacMax`. Otevřené
+zůstávají váhy variant pro v3.
 
 ---
 
@@ -30,7 +34,9 @@ Pak XGBoost baseline na RSET a t(90 %); MLP až po rozšíření kampaně.
 | `01_Simulace.py` | generuje scénáře a Monte Carlo běhy, `--run` naváže simulace |
 | `campaign_runner.py` | spouští běhy paralelně, resume, `runs.csv` |
 | `02_Dataset.py` | extrakce do parquetů + kvantilové cíle křivky |
-| `03_` až `09_` | **kostry končící na `NotImplementedError`** |
+| `03_Build_Training_Data.py` | skládá kampaně, derivované features, filtry, prořezání, split podle soupravy → `03_data/03_training/<tag>` |
+| `04_Train_RSET.py` | **jen XGBoost**; CV + held-out, metriky po variantách; MLP, LightGBM a promoce do `release/` chybí |
+| `05_` až `09_` | **kostry končící na `NotImplementedError`** |
 
 ### Kampaň v1 — hotová
 
@@ -81,10 +87,11 @@ proto povinná.
 
 **Velké:**
 
-- `03_Build_Training_Data.py` a dál — z parquetů se ještě netrénuje.
-  `03` má dopočítat 21 derivovaných features včetně kotvy `AnalyticalRSET`,
-  prořezat korelovanou sadu a použít `validation_wagon_counts: [8, 16]`
-  na held-out split.
+- Přesnost v režimu s frontami (rychlé varianty reakce) — viz
+  `baseline_xgb.md`. Měřítkem je, jak se zlepší s kampaní v3.
+- Chyba při inferenci: baseline dostává realizované statistiky běhu
+  (`PreEvacmax`, `WSmin`, `DistWSmin`). Pro uživatele se musí nasamplovat,
+  takže skutečná chyba bude vyšší než změřená — změřit.
 
 **Menší:**
 
@@ -98,11 +105,14 @@ proto povinná.
 - 12 features zůstává nezměřitelných z exportů (vestibul není samostatný
   room, výškové údaje nejsou vlastnost navmeshe) nebo jsou režimové
   konstanty (`EgressMode`, `PlatformHeight`).
-- `mc_floor_pct: 1,7 %` u cíle `rset` je spočítané ze dvou scénářů;
-  na celé v2 vychází 2,6 % (viz `eda_v2.md`), do YAML zatím nezapsáno.
-- Prostředí: `pandas` vypisuje při každém importu chyby o `numexpr`
-  a `bottleneck` zkompilovaných proti NumPy 1.x. Funguje, ale zaplevelí
-  log — spraví `pip install -U numexpr bottleneck`.
+- `RatioChildren` je u 3 scénářů v2 (90 běhů) pod deklarovanou mezí
+  0,10 — realizovaný podíl po celočíselném rozdělení osob, ne chyba
+  návrhu. Rozhodnout, zda mez v YAML rozšířit, nebo podíl v generátoru
+  hlídat.
+- Prostředí (base anaconda, 13. 10.): numpy 2.1.3 a pandas 2.2.3, tedy
+  **ne** verze deklarované v `environment.yml` (1.26.4 / 3.0.3). Povýšeny
+  `numexpr`, `bottleneck` a `scikit-learn` (1.5.1 byl binárně
+  nekompatibilní s numpy 2), nainstalován `xgboost` 3.4.1.
 
 ---
 
