@@ -359,6 +359,11 @@ def sample_premovement(rng: np.random.Generator, cfg: dict
     by the same factor, so a jittered variant keeps the shape of the fit
     it came from instead of being squeezed against a fixed cap -- the
     defect the old constant 120 s cap had.
+
+    With `truncate_quantiles: [lo, hi]` the bounds are instead the lo and
+    hi quantiles of the jittered lognormal itself, so every scenario cuts
+    exactly the same probability mass whatever its jitter. The draws are
+    the same either way, so the generator sequence does not change.
     """
     variants = (cfg or {}).get("variants") or {}
     if not variants:
@@ -375,12 +380,26 @@ def sample_premovement(rng: np.random.Generator, cfg: dict
     dmu = float(rng.uniform(-jm, jm)) if jm > 0 else 0.0
     fs = 1.0 + (float(rng.uniform(-js, js)) if js > 0 else 0.0)
     scale = math.exp(dmu)
+    mu = round(float(v["mean"]) + dmu, 4)
+    sigma = round(max(float(v["stDev"]) * fs, 1e-3), 4)
+    quantiles = (cfg or {}).get("truncate_quantiles")
+    if quantiles:
+        q_lo, q_hi = (float(q) for q in quantiles)
+        if not 0.0 < q_lo < q_hi < 1.0:
+            raise ValueError(f"truncate_quantiles {quantiles} must satisfy "
+                             "0 < lo < hi < 1")
+        z = statistics.NormalDist()
+        lo = math.exp(mu + sigma * z.inv_cdf(q_lo))
+        hi = math.exp(mu + sigma * z.inv_cdf(q_hi))
+    else:
+        lo = float(v["min"]) * scale
+        hi = float(v["max"]) * scale
     return name, {
         "name": name,
-        "mean": round(float(v["mean"]) + dmu, 4),
-        "stDev": round(max(float(v["stDev"]) * fs, 1e-3), 4),
-        "min": round(float(v["min"]) * scale, 2),
-        "max": round(float(v["max"]) * scale, 2),
+        "mean": mu,
+        "stDev": sigma,
+        "min": round(lo, 2),
+        "max": round(hi, 2),
     }
 
 
@@ -866,6 +885,7 @@ def main(argv=None) -> int:
                 "PreEvacMu": pre_spec["mean"],
                 "PreEvacSigma": pre_spec["stDev"],
                 "PreEvacMedian": round(math.exp(pre_spec["mean"]), 2),
+                "PreEvacMin": pre_spec["min"],
                 "PreEvacCap": pre_spec["max"],
             }),
             **{f"Req{k.capitalize()}": round(v, 4)

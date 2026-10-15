@@ -642,9 +642,11 @@ behavioral:
   - name: PreEvacCap
     unit: "s"
     kind: scenario_param
-    range: [55.0, 4600.0]
+    range: [35.0, 4600.0]
     source: >
-      99,9. percentil samotneho fitu. Odvozeny, ne zvoleny: puvodni
+      Horni kvantil samotneho fitu po jitteru: 99,9. percentil v kampanich
+      v2 a v3, 95. percentil od rezimu truncate_quantiles (campaign.yaml,
+      pa_prompt 38,3-56,1 s). Odvozeny, ne zvoleny: puvodni
       fixni cap 120 s rezal 13 % netruncovaneho rozdeleni a PreEvacmax
       lezel nad 119 s v 67 % behu, takze cas posledni reakce urcoval cap
       a ne fit.
@@ -727,14 +729,15 @@ derived_physics:
     kind: derived
     formula: >
       kvantil 1 - 1/(CountOcc + 1) lognormalu (PreEvacMu, PreEvacSigma)
-      truncovaneho na [dolni mez varianty, PreEvacCap]
+      truncovaneho na [PreEvacMin, PreEvacCap]
     source: "eda_v2.md bod 6 - predikuje realizovane PreEvacmax s rho 0,994"
     note: >
       Ocekavane maximum doby pred pohybem ze VSTUPU (rozdeleni a pocet
       osob), na rozdil od PreEvacmax, ktere je realizaci jednoho behu.
-      Realizace vychazi o 3-13 % vyssi. Dolni mez se bere z campaign.yaml
-      premovement.variants.min bez jitteru; na horni kvantil ma vliv
-      zanedbatelny. NEPROREZAVAT.
+      Realizace vychazi o 3-13 % vyssi. Dolni mez PreEvacMin nese manifest
+      kampane od rezimu truncate_quantiles; starsi kampane ji berou
+      z campaign.yaml premovement.variants.min bez jitteru, na horni
+      kvantil ma vliv zanedbatelny. NEPROREZAVAT.
   # ----------------------------------------------------------
 
   - name: BottleneckRatio

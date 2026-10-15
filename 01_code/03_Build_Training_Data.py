@@ -116,6 +116,10 @@ def load_campaign(name: str, spec: dict, variant_min: dict[str, float]) -> pd.Da
                 )
             df[col] = value
         df["PreEvacMedian"] = np.exp(df["PreEvacMu"])
+    elif "PreEvacMin" in df.columns:
+        # Campaigns generated with truncate_quantiles carry the lower bound
+        # per scenario, after jitter; the variant's min would be wrong there.
+        logger.info("Campaign %s: PreEvacMin taken from the dataset", name)
     else:
         unknown = set(df["PreEvacVariant"].unique()) - set(variant_min)
         if unknown:
