@@ -15,18 +15,14 @@ soupravy): scénářová MAPE RSET 8,5 % v CV, 4,4 % na held-out formacích
 režim s frontami (rychlé varianty 15,5 %), který se zlepšuje s počtem
 scénářů (v1+v2: 8,1 %). Proto:
 
-1. dokončit kampaň v3 (běží na vzdáleném PC, viz níže), stáhnout výstupy,
-   udělat kontrolu záseků a trénink zopakovat na v2+v3,
+1. spustit kampaň v3 na vzdáleném PC (vygenerovaná 15. 10., viz níže),
+   stáhnout výstupy, udělat kontrolu záseků a trénink zopakovat na v2+v3,
 2. oversampling v `train_rset.yaml` vypnout, dokud nebudou prahy změřené —
    ve všech srovnáních škodí,
 3. diagnostika t(90 %), který je horší než RSET.
 
 Z předchozího kroku je hotové: rozsahy `LenWagon`, `WidthAisle`, `CountOcc`
 podle modulů, `mc_floor_pct` 2,6 %, kotva `AnalyticalPreEvacMax`.
-
-**Pro další kampaň (v4) je reakce rozhodnutá a nastavená, kampaň zatím
-není vygenerovaná:** jediná lognormála `pa_prompt` truncovaná na
-[p5; p95], seed 44 (viz níže).
 
 ---
 
@@ -46,13 +42,17 @@ není vygenerovaná:** jediná lognormála `pa_prompt` truncovaná na
 | kampaň | reakce | truncace | seed |
 |---|---|---|---|
 | v1 | konstantní, vlastní kalibrace modulů (μ 4,0, σ 0,7) | [5; 120] s | 42 |
-| v2, v3 | 5 Lovregliových variant, váhy 3/3/3/1,5/1, jitter | [p0,1; p99,9], spodní mez ≥ 5 s | 42 / 43 |
-| další (v4) | **jen `pa_prompt`** (μ 3,429, σ 0,248, medián 30,8 s), jitter zachován | **[p5; p95]** po jitteru: 17,0–24,8 / 38,3–56,1 s | 44 |
+| v2 | 5 Lovregliových variant, váhy 3/3/3/1,5/1, jitter | [p0,1; p99,9], spodní mez ≥ 5 s | 42 |
+| v3 | **jen `pa_prompt`** (μ 3,429, σ 0,248, medián 30,8 s), jitter zachován | **[p5; p95]** po jitteru: 17,0–24,8 / 38,3–56,1 s | 44 |
 
 Truncaci řídí `truncate_quantiles` v `campaign.yaml`; ostatní varianty
 mají váhu 0, ale zůstávají v souboru, protože z nich `03_Build` čte
-dolní mez pro v2 a v3. Nové kampaně nesou `PreEvacMin` přímo
-v manifestu. Seed 44 má 0 shodných scénářů s v1–v3, ověřeno.
+dolní mez pro v2. Od v3 nese `PreEvacMin` přímo manifest.
+
+Původní v3 (seed 43, pět variant, vygenerovaná 2. 10.) je **zahozená**:
+lokálně odložená v `03_data/00_raw/_retired/scenarios_v3_seed43_5variant`,
+na vzdáleném PC z ní mohla být od 5. 10. spočítaná část běhů.
+Do tréninku nepatří.
 
 ### Kampaň v1 — hotová
 
@@ -97,30 +97,34 @@ Ze sedmi zbylých scénářů s exity podél soupravy neselhal žádný — mez
 záseku není z geometrie předvídatelná, kontrola po každé kampani je
 proto povinná.
 
-### Kampaň v3 — běží na vzdáleném PC
+### Kampaň v3 — vygenerovaná, čeká na spuštění
 
-`03_data/00_raw/scenarios_v3`, seed 43, 400 scénářů × 30 běhů = 12 000.
-Stejný režim reakce jako v2 (5 variant, 100/121/101/43/35 scénářů),
-0 shodných scénářů s v1 a v2. 88 scénářů se 14–16 vozy (v2: 20),
-51 held-out (8 a 16 vozů), 28 s exity podél soupravy (v2: 8) — kontrola
-záseků bude o to důležitější.
+`03_data/00_raw/scenarios_v3`, seed 44, 400 scénářů × 30 běhů = 12 000,
+vygenerováno 15. 10. (log `04_results/gen_v3_pa_prompt.log`, 0 chyb).
+Reakce jen `pa_prompt`: medián 26,6–35,8 s, truncace 17,0–24,6 /
+38,6–55,5 s, u všech 400 scénářů rovná [p5; p95] po jitteru.
+0 shodných scénářů s v1, v2 i zahozenou v3. 86 scénářů se 14–16 vozy
+(v2: 20), 56 held-out (8 a 16 vozů), 31 s exity podél soupravy (v2: 8)
+— kontrola záseků bude o to důležitější.
 
-Spuštěna **5. 10. 12:15** na vzdáleném PC (RustDesk + VPN) v
-`E:\SURROGATE_TRAIN`, kód z bundlu `d23b3e3`, `--jobs 16`, log
-`04_results\campaign_v3.log`. Zkouška na scénáři 2000 prošla (RSET
-671–803 s, `nedok` 4 = 2 × 2 vozy `oospo`, 59–91 s na běh). Odhad
-19–23 h. **Doběhnutí a výsledek zatím nejsou ověřené.**
+Poběží na vzdáleném PC (RustDesk + VPN) v `E:\SURROGATE_TRAIN`. Runner
+je beze změny od `d23b3e3`, který tam leží; měnit se musí jen složka
+scénářů (`scenarios_v3.zip`). Zkouška solveru na tom stroji prošla
+5. 10. (59–91 s na běh při `--jobs 2`), kampaň s `--jobs 16`.
 
 Na disku E bylo jen 517 GB volných proti ~1,8 TB, které by kampaň
-zabrala. Vedle runneru proto běží ruční úklid v PowerShellu: u hotových
-běhů maže `*.snapshot` a `*.pfd` (~150 z ~165 MB na běh), `.pfd` nechává
-jen u 28 scénářů s exity podél kvůli forenznímu rozboru záseků. Dataset
-ani kontrola záseků je nečtou.
+zabrala. Vedle runneru proto běží `tools/prune_outputs.py`: každých
+30 min u hotových běhů maže `*.snapshot` a `*.pfd` (~150 z ~165 MB na
+běh), u zaseknutých běhů `.pfd` nechává kvůli forenznímu rozboru,
+a skončí sám, když žádný běh nečeká. Dataset ani kontrola je nečtou.
 
 Postup po doběhnutí:
 
-1. kontrola `NotCompleted` = 2 × počet vozů `oospo`, vadné běhy přelosovat
-   **lokálně** (`--replace-runs` / `--replace-scenarios`) a poslat zpět,
+1. `tools/check_campaign.py --out-dir …` — stavy běhů (ok / stuck /
+   max_time / no_outputs / failed), zásek rozhoduje stejně jako
+   `02_Dataset.py`, varuje při parkovaných ≠ 2 × `oospo`. Navržené
+   náhrady (`--replace-runs` / `--replace-scenarios`) přelosovat
+   **lokálně** a poslat zpět,
 2. stáhnout jen `*.txt` a `*.csv` (`robocopy … *.txt *.csv /S /Z`,
    ~240 GB) do `03_data/00_raw/scenarios_v3`,
 3. `02_Dataset.py --campaign-dir 03_data/00_raw/scenarios_v3 --out-dir
@@ -150,9 +154,6 @@ Postup po doběhnutí:
 - 12 features zůstává nezměřitelných z exportů (vestibul není samostatný
   room, výškové údaje nejsou vlastnost navmeshe) nebo jsou režimové
   konstanty (`EgressMode`, `PlatformHeight`).
-- Ruční úklid disku pro vzdálené PC (výše) žije jen jako skript
-  v PowerShellu mimo repozitář; pokud se osvědčí, převést do
-  `01_code/tools/`.
 - `--dry-run` v `01_Simulace.py` přesto zapíše `scenarios.csv` do
   výstupní složky, i když slibuje, že nic nezapíše.
 - `RatioChildren` je u 3 scénářů v2 (90 běhů) pod deklarovanou mezí

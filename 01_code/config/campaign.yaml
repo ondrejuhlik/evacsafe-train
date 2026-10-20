@@ -306,9 +306,10 @@ population:
 premovement:
   # AKTUALNI REZIM (od 2026-10-15): JEDINA lognormala pa_prompt, truncovana
   # na 5. a 95. percentil, s jitterem. Ostatni varianty maji vahu 0 a
-  # zustavaji nize zapsane, protoze z nich vznikly kampane v2 a v3 a
-  # 03_Build z nich cte dolni mez truncace pro datasety bez sloupce
-  # PreEvacMin. Pet variant s vahami 3/3/3/1,5/1 je v gitu (d23b3e3).
+  # zustavaji nize zapsane, protoze z nich vznikla kampan v2 a 03_Build
+  # z nich cte dolni mez truncace pro datasety bez sloupce PreEvacMin.
+  # Pet variant s vahami 3/3/3/1,5/1 je v gitu (d23b3e3). Kampan v3 uz
+  # je v tomto rezimu (seed 44); prvni v3 s peti variantami zahozena.
   #
   # Jitter kolem presetu. mu se posouva o +-jitter_mu (log-sekundy, tedy
   # multiplikativne na medianu: 0,15 je asi +-16 %), sigma relativne.
@@ -318,7 +319,7 @@ premovement:
   # Truncace jako kvantily lognormaly, pocitane AZ PO jitteru z posunutych
   # mu a sigma: kazdy scenar tak rezne presne 5 % na kazde strane sveho
   # vlastniho rozdeleni. Prepisuje min/max variant; bez tohoto klice plati
-  # min/max varianty posunute s mu (rezim kampani v2 a v3).
+  # min/max varianty posunute s mu (rezim kampane v2).
   # U pa_prompt bez jitteru: [20,5; 46,4] s, median 30,8 s. S jitterem
   # spodni mez 17,0-24,8 s, horni 38,3-56,1 s.
   truncate_quantiles: [0.05, 0.95]
@@ -362,7 +363,7 @@ premovement:
   #
   # Pomale varianty proto zustavaji jako stresovy roh, ne jako patina
   # datasetu. Pri 100 scenarich to je asi 26/26/26/13/9.
-  # Vahy kampani v2 a v3 byly 3/3/3/1,5/1. Ted jen pa_prompt: nejsilnejsi
+  # Vahy kampane v2 byly 3/3/3/1,5/1. Od v3 jen pa_prompt: nejsilnejsi
   # podklad (507 bodu) a rezim, kde RSET nese geometrie.
   weights:
     pa_prompt: 1
