@@ -25,8 +25,11 @@ target:
 sampling:
   # U soupravy bude kongesce dominantni rezim (uzke pruchody 1,1 m),
   # proto stratifikovany oversampling planovan hned, ne jako oprava.
+  # MERENO 2026-10-13 (05_docs/baseline_xgb.md): oversampling skodil ve
+  # vsech ctyrech srovnanich (v2 CV 9,1 vs 8,5 %). Vypnuto, dokud prahy
+  # nebudou zmerene na vlakovem datasetu.
   stratified_oversampling:
-    enabled: true
+    enabled: false
     stratify_on: CongestionPenalty
     # TODO: prahy dolatit az na realnem rozdeleni vlakoveho datasetu.
     bins: [0, 30, 80, 200, null]

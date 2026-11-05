@@ -74,8 +74,9 @@ def build_parser():
     )
     parser.add_argument(
         "--dataset",
-        default="v2",
-        help="Training set tag written by 03_Build_Training_Data.py ('v2', 'v1+v2').",
+        default=None,
+        help="Training set tag written by 03_Build_Training_Data.py ('v3+v4', "
+             "'v2'). Default: default_campaigns from build_training.yaml.",
     )
     parser.add_argument(
         "--targets",
@@ -285,6 +286,7 @@ def main(argv=None) -> int:
 
     hp = _load_yaml(args.hyperparams)
     build = _load_yaml(BUILD_YAML)
+    args.dataset = args.dataset or "+".join(build["default_campaigns"])
     data_dir = REPO_ROOT / build["output_dir"] / args.dataset
     frame = pd.read_parquet(data_dir / "training_frame.parquet")
     report = _load_yaml(data_dir / "build_report.yaml")

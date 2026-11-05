@@ -27,12 +27,26 @@ campaigns:
   v2:
     dataset: 03_data/02_processed_v2/unified_dataset.parquet
     # Parametry reakce jsou ve sloupcich datasetu; dolni mez truncace se
-    # bere z campaign.yaml premovement.variants.<varianta>.min.
+    # dopocita z campaign.yaml premovement.variants.<varianta> jako
+    # min * PreEvacCap / max (generator posouval obe meze stejnym faktorem).
+    premovement_fill: null
+  v3:
+    # Jen pa_prompt truncovana na [p5; p95] po jitteru, seed 44, 400 scenaru.
+    # PreEvacMin nese primo manifest.
+    dataset: 03_data/02_processed_v3/unified_dataset.parquet
+    premovement_fill: null
+  v4:
+    # Stejny rezim jako v3, seed 45, 200 scenaru. ID scenaru 2000-2199 se
+    # s v3 prekryvaji; to nevadi - radek identifikuje (Campaign, Scenario)
+    # a split jde podle skladby soupravy.
+    dataset: 03_data/02_processed_v4/unified_dataset.parquet
     premovement_fill: null
 
-# Kampane bez prepinace --campaigns. Hlavni cislo je z v2 (citovatelny
-# rezim reakce dle Lovreglia), v1+v2 je srovnavaci experiment.
-default_campaigns: [v2]
+# Kampane bez prepinace --campaigns. Od v3 je hlavni cislo z v3+v4 (jeden
+# rezim reakce, 600 scenaru); v2 a v1 zustavaji pro srovnavaci experimenty.
+# Na stroji, kde se trenuje, musi lezet zpracovane datasety vsech
+# vybranych kampani (03_data git neprochazi).
+default_campaigns: [v3, v4]
 
 features:
   # Kandidati = vsechny features z features_train.yaml, ktere v datasetu
