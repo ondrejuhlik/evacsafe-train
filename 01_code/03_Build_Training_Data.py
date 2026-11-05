@@ -99,7 +99,8 @@ def _load_yaml(path: Path) -> dict:
 # --------------------------------------------------------------------------
 
 
-def load_campaign(name: str, spec: dict, variant_min: dict[str, float]) -> pd.DataFrame:
+def load_campaign(name: str, spec: dict,
+                  variant_bounds: dict[str, tuple[float, float]]) -> pd.DataFrame:
     """Load one campaign and give it a uniform pre-movement description."""
     path = REPO_ROOT / spec["dataset"]
     df = pd.read_parquet(path)
@@ -121,13 +122,25 @@ def load_campaign(name: str, spec: dict, variant_min: dict[str, float]) -> pd.Da
         # per scenario, after jitter; the variant's min would be wrong there.
         logger.info("Campaign %s: PreEvacMin taken from the dataset", name)
     else:
-        unknown = set(df["PreEvacVariant"].unique()) - set(variant_min)
+        unknown = set(df["PreEvacVariant"].unique()) - set(variant_bounds)
         if unknown:
             raise KeyError(f"Campaign {name}: variants {unknown} missing in campaign.yaml.")
-        df["PreEvacMin"] = df["PreEvacVariant"].map(variant_min)
+        # The generator moved both bounds by the jitter factor exp(dmu)
+        # (01_Simulace.sample_premovement), and only the upper one reached
+        # the manifest. The factor is PreEvacCap / max, so the lower bound
+        # is recovered exactly; the bare variant min was up to 16 % off.
+        lo = df["PreEvacVariant"].map(lambda v: variant_bounds[v][0])
+        hi = df["PreEvacVariant"].map(lambda v: variant_bounds[v][1])
+        df["PreEvacMin"] = (lo * df["PreEvacCap"] / hi).round(2)
 
     df.insert(0, "Campaign", name)
     return df
+
+
+def variant_bounds_from(campaign_cfg: dict) -> dict[str, tuple[float, float]]:
+    """Unjittered truncation bounds (min, max) of every pre-movement variant."""
+    return {k: (float(v["min"]), float(v["max"]))
+            for k, v in campaign_cfg["premovement"]["variants"].items()}
 
 
 # --------------------------------------------------------------------------
@@ -335,9 +348,9 @@ def main(argv=None) -> int:
     logger.info("Campaigns %s -> %s", names, out_dir)
 
     # 1. Load and stack campaigns.
-    variant_min = {k: float(v["min"]) for k, v in campaign_cfg["premovement"]["variants"].items()}
+    variant_bounds = variant_bounds_from(campaign_cfg)
     df = pd.concat(
-        [load_campaign(n, build["campaigns"][n], variant_min) for n in names],
+        [load_campaign(n, build["campaigns"][n], variant_bounds) for n in names],
         ignore_index=True,
     )
     logger.info("Stacked: %d rows, %d scenario ids", len(df), df["Scenario"].nunique())
@@ -395,7 +408,7 @@ def main(argv=None) -> int:
         "rows_holdout": int((frame["Split"] == "holdout").sum()),
         "holdout_scenarios": sorted(frame.loc[frame["Split"] == "holdout", "Scenario"].unique().tolist()),
         "corr_threshold": args.corr_threshold,
-        "oversample": not args.no_oversample,
+        "oversample": bool((df["SampleWeight"] != 1.0).any()),
         "hard_filters": filter_report.to_dict(orient="records"),
         "validity_violations": int(len(violations)),
         "features": features,
