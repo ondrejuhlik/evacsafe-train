@@ -243,3 +243,81 @@ walkway:
 
       # Volny pas mezi soupravou a zacatkem generovane geometrie.
       margin: 20.0
+
+      # NEJDELSI USEK SITE LAVKY podel osy x [m]. Nastaveni diskretizace,
+      # ne promenna scenare - nesmi menit fyziku. Apertury dveri a exitu
+      # se nedeli nikdy, musi zustat jednou hranou site. .inf = bez deleni.
+      #
+      # PROC 1,0 m, ne .inf (overeno parovanym testem
+      # scenarios_test_lavka_E, 2026-11-18). Behy 9180 a 9189 maji stejne
+      # osoby i semena, lisi se jen siti:
+      #   .inf (9189): 45 useku "plizeni" >= 30 s s volnou lavkou pred
+      #     sebou (az 46 m), vsechny zacinaji u nastupnich dveri, trvaji
+      #     az 438 s a maji rychlost 0,080 vmax (cyklus 1 s: krok 0,25 s,
+      #     stani 0,75 s). Lezi v trojuhelnicich dlouhych 436-1005 m.
+      #     RSET median 1179 s, rozsah 1104-1433 s.
+      #   1,0 m (9180): 0 takovych useku, RSET median 1107 s, rozsah
+      #     1085-1134 s.
+      # Jde o tentyz jev jako u osob 618 a 472 (scenarios_v5/2031 r29).
+      # Zaseknuti trojice na jemne siti (scenarios_test_lavka r04) byl
+      # JINY mechanismus, celni setkani, a ten resi profile_on_walkway.
+      #
+      # PROC NE KOMPROMIS 3 m (scenarios_test_lavka_F, parovane s 9180).
+      # Merena byla zaseknuti dvou osob vedle sebe: jdou stejnym smerem,
+      # obe lezou a pred sebou maji volnou lavku, >= 20 s. Soucet za 10
+      # behu:
+      #   1 m 66 s (testy D a E 26-71 s), 3 m 1168 s, 3 m se srovnanymi
+      #   uzly okraju 1373 s (r06: RSET 1538 s misto 1108 s), .inf 3054 s.
+      # Na 3 m se vratilo i plizeni u dveri: 32 a 15 useku proti 0 na 1 m.
+      # Srovnani uzlu obou okraju nepomohlo, proto z generatoru vypadlo.
+      #
+      # Cena 1 m:
+      #   - vypocet asi 2x delsi (535 s oproti 299 s na 3 m, 268 s na .inf),
+      #   - vic kmitani do strany ve fronte: o 20 % vic vykyvu >= 5 cm nez
+      #     na 3 m, osoba ujde v prumeru o 4 m (2 %) vic.
+      # RSET se nemeni (median 1107 s oproti 1103 s).
+      max_segment: 1.0
+
+      # ZJEMNOVAT JEN USEK, KDE SE CHODI [m] (null = cela lavka). Delit se
+      # bude jen od vnejsiho konce vlaku nebo exitu (podle toho, co je dal)
+      # plus tento presah. Za exity je lavka slepa: ve 40 behech testu D a E
+      # tam nevstoupil nikdo. Pritom tam lezi 79 % trojuhelniku site 1 m.
+      # Overeno v scenarios_test_lavka_G (9181, parovane s 9180, 10 behu):
+      #   - chovani se nezmenilo: RSET po behu median 0 s (-22 az +38 s),
+      #     zaseknuti vedle sebe 65 s oproti 66 s, plizeni u dveri 0,
+      #     kmitani stejne, za exity opet nikdo,
+      #   - vypocet se zkratil o 14 % (median 459 s oproti 535 s na beh).
+      # Vetsinu casu stoji jemna sit v useku, kde se chodi, a ta zustava.
+      refine_pad: 20.0
+
+    # --------------------------------------------------------
+    # VOLBA EXITU NA LAVCE (varianta D, 2026-11-18)
+    # --------------------------------------------------------
+    # Osoby se ve vystupnim prostoru (VYSTUP) prepnou na kopii sveho
+    # profilu "<jmeno>_lavka", ktera se lisi JEN v techto parametrech
+    # volby dveri (Pathfinder, Profiles > Door Choice). Rychlost, tvar a
+    # ostatni zustavaji - hlida integrity_check. Ve voze plati puvodni
+    # profil, takze tam osoby dal voli dvere i podle front.
+    #
+    # Proc: lavka je JEDNA mistnost s obema exity a volba se prehodnocuje
+    # kazdou sekundu. S vychozimi 35 % se osoby otacely podle odhadu
+    # fronty (v5/2031 r29: 51 z 737), potkavaly se celem a na lavce uzsi
+    # nez dve tela se stlacily do cyklu krok-stani (test r04: trojice
+    # 2500 s). Preference 100 % = "never switch doors once an initial
+    # door is chosen"; vaha fronty 0 = osoba vola blizsi exit od mista
+    # vstupu na lavku, proudy se od stredu rozchazeji a celem se nepotkaji.
+    # Smazanim bloku se prepinani vypne.
+    #
+    # Overeno (scenarios_test_lavka_D, 2x10 behu, 0,80 a 0,90 m): 0 zmen
+    # exitu, 0 celnich setkani, 0 zaseknuti, RSET 1042-1130 s bez
+    # odlehlych behu.
+    #
+    # PREDPOKLAD MODELU: na lavce jde cestujici k blizsimu exitu a exity
+    # si zatez nerozdeli. V testu D slo 388 osob k +x a 349 k -x a vetev
+    # +x koncila v kazdem behu asi o 145 s pozdeji. Nenulova vaha fronty
+    # ale dela volbu zavislou na okamzitem stavu front a proudy se pak na
+    # lavce pro jednu osobu opet krizi. Vyvazeni zateze tedy nejde
+    # ziskat bez protismerneho pohybu.
+    profile_on_walkway:
+      OccProfile.CURR_DOOR_PREF:          {value: 100.0, unit: "%"}
+      OccProfile.LOCAL_QUEUE_TIME_FACTOR: {value: 0.0, unit: ""}

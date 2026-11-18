@@ -298,8 +298,12 @@ def parse_params(path: Path) -> dict:
     describe the input, not this run.
     """
     rows = _read_csv(path)
+    # The assembler switches evacuating occupants to a walkway copy of their
+    # profile, named with this suffix (train_assembly.WALKWAY_PROFILE_SUFFIX).
+    # The output is not known to log the start profile rather than the
+    # current one, so map back to the base profile either way.
     return {r.get("id", ""): {
-        "profile": (r.get("profile") or "").strip(),
+        "profile": (r.get("profile") or "").strip().removesuffix("_lavka"),
         "behavior": (r.get("behavior") or "").strip(),
         "speed": _num(r.get("maxVel(m/s)")),
         "room": (r.get("room") or "").strip(),

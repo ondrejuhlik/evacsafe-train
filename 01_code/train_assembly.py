@@ -35,7 +35,7 @@ The walkway module is not a wagon in series: it runs alongside the consist at
 z = 0.5 in its own y band and has no PRECHOD interfaces. Wagons already carry
 the boarding doors and the ramps down to walkway level, hanging on the
 exterior, so attaching it means completing those door rows AND weaving the
-apertures into the walkway mesh -- see ``_stitch_walkway_mesh``. Filling in
+apertures into the walkway mesh -- see ``_attach_walkway``. Filling in
 the doors table alone is not enough: Pathfinder routes on the navmesh, so an
 opening exists only where both rooms' triangles share the aperture's verts.
 
@@ -68,9 +68,9 @@ Known limitations
 * A trailing module whose rear interface goes unused keeps it as an
   ``exit_door``, i.e. occupants evacuate through the open rear of the train.
   The run warns about it; put a module with ``rear: null`` last instead.
-* ``_stitch_walkway_mesh`` assumes the walkway is a simple strip: many verts
-  along the near edge, exactly two on the far edge. It raises rather than
-  guessing if that does not hold.
+* ``_attach_walkway`` generates the walkway as a straight strip of constant
+  width: one refined vertex chain per edge, zipped into triangles. A curved
+  or variable-width walkway is not supported.
 """
 
 from __future__ import annotations
@@ -131,6 +131,11 @@ PROFILE_INDEX_KEYS = {
     "OccProfile.PERSIST_TIME": "[distributions]",
     "OccProfile.COLLISION_RESPONSE_TIME": "[distributions]",
     "OccProfile.MIN_SQUEEZE_FACTOR": "[distributions]",
+    # Both are curve indices in [profiles] (Pathfinder 2026.2 documentation,
+    # input file format, Table 12), unlike the literal values the same keys
+    # carry on occupant rows.
+    "OccProfile.CURR_DOOR_PREF": "[distributions]",
+    "OccProfile.DIST_TRAVELLED_DOUBLE_DIST": "[distributions]",
 }
 
 #: Keys whose integer value is NOT a lookup index, so they are left alone.
@@ -304,6 +309,17 @@ def _stable_hash(seed: int, instance: int, local_id: int, name: str) -> int:
 def _remap_behaviour_row(body: str, dist_map: dict[int, int],
                          module: str) -> str:
     """Point a behaviour's `wait ... curve N` at the merged distributions."""
+    if "change_profile" in body:
+        # Its argument is a [distributions] row that itself holds a
+        # [profiles] index, so it cannot be remapped here without also
+        # remapping the profile inside it. The walkway profile switch is
+        # generated after merging (_commit_exit_on_walkway) for that reason.
+        raise AssemblyError(
+            f"module {module!r}: behaviour contains change_profile. Modules "
+            "must not carry it; the assembler adds the walkway profile "
+            "switch itself. Re-export the module without it."
+        )
+
     def sub(m: "re.Match") -> str:
         old = int(m.group(2))
         if old not in dist_map:
@@ -792,6 +808,8 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
 
     vert_maps: list[dict[int, int]] = []
     node_maps: list[dict[int, int]] = []
+    wagon_vestibules: list[list[int]] = []   # per wagon: its VYSTUP room ids
+    occ_wagon: list[int] = []                # per occupant: its wagon index
     x_cursor = 0.0
     dropped_nodes: set[tuple[int, int]] = set()   # (module idx, node id)
     weld_log: list[str] = []
@@ -857,6 +875,9 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
                 )
             )
         node_maps.append(nmap)
+        wagon_vestibules.append(sorted(
+            nmap[i] for i, n in enumerate(model.nodes)
+            if i in nmap and _is_vestibule(n.name)))
 
         # Doors.
         for i, d in enumerate(model.doors):
@@ -937,6 +958,7 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
             if old_beh in beh_map:
                 new.data["behavior"] = beh_map[old_beh]
             out.occupants.append(new)
+            occ_wagon.append(idx)
 
         # Events reference NODE ids.
         for tokens in model.events:
@@ -1006,6 +1028,9 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
     _pair_behaviours_to_profiles(out, profiles)
     _apply_profile_colors(out, profiles)
     out.parked_occupants = _park_wheelchair_occupants(out, profiles)
+    _commit_exit_on_walkway(out, (walkway_spec or {}).get("profile_on_walkway"))
+    # Last of the behaviour edits: it copies each finished behaviour per wagon.
+    _localise_vestibules(out, wagon_vestibules, occ_wagon)
     _rebuild_param(out, name)
     _rebuild_hierarchy(out, modules[0])
 
@@ -1079,6 +1104,18 @@ class WalkwayParams:
     exit_width: float = 3.0
     exit_side: str = "auto"
     margin: float = 20.0
+    #: Longest walkway mesh segment along x [m]. A mesh discretisation
+    #: setting, not a scenario variable: it must not change the physics, only
+    #: keep Pathfinder's steering out of sliver triangles (see _attach_walkway).
+    max_segment: float = 1.0
+    #: Refine only the walked stretch: from the outer end of the train or of
+    #: the exit, whichever lies further out, plus this pad [m]. Beyond it the
+    #: walkway is a dead end that no occupant entered in 50 test runs, and it
+    #: is left unsubdivided. None refines the whole walkway. Measured with
+    #: pad 20 m against the whole walkway (paired runs): the same behaviour
+    #: (RSET median difference 0 s) and 14 % less solver time.
+    refine_pad: float | None = None
+
     @classmethod
     def from_spec(cls, spec: dict) -> "WalkwayParams":
         geom = dict((spec or {}).get("geometry") or {})
@@ -1097,6 +1134,14 @@ class WalkwayParams:
         if self.exit_width <= 0:
             raise AssemblyError(
                 f"exit width must be > 0, got {self.exit_width}"
+            )
+        if self.max_segment <= 0:
+            raise AssemblyError(
+                f"max_segment must be > 0, got {self.max_segment}"
+            )
+        if self.refine_pad is not None and self.refine_pad < 0:
+            raise AssemblyError(
+                f"refine_pad must be >= 0 or null, got {self.refine_pad}"
             )
         if self.exit_spacing <= self.exit_width:
             raise AssemblyError(
@@ -1290,6 +1335,54 @@ def exit_positions(params: WalkwayParams, train_lo: float, train_hi: float,
     return exits, distances
 
 
+def _walkway_chain(lo: float, hi: float,
+                   apertures: list[tuple[float, float]],
+                   max_segment: float,
+                   refine: tuple[float, float] | None = None) -> list[float]:
+    """x positions of one walkway edge's vertex chain.
+
+    The chain contains the walkway ends and every aperture end on this edge.
+    Each free stretch between them is split evenly into segments no longer
+    than ``max_segment``. An aperture is never subdivided: it has to remain a
+    single mesh edge, because Pathfinder opens a door only where a triangle
+    edge equals the aperture.
+
+    With ``refine = (r0, r1)``, only stretches inside [r0, r1] are split.
+    r0 and r1 become chain points themselves unless they fall inside an
+    aperture.
+    """
+    for a1, a2 in apertures:
+        if not lo <= a1 < a2 <= hi:
+            raise AssemblyError(
+                f"Aperture x=[{a1:.3f}, {a2:.3f}] lies outside the walkway "
+                f"[{lo:.3f}, {hi:.3f}]."
+            )
+    ordered = sorted(apertures)
+    for (a1, a2), (b1, b2) in zip(ordered, ordered[1:]):
+        if b1 < a2 - 1e-9:
+            raise AssemblyError(
+                f"Apertures x=[{a1:.3f}, {a2:.3f}] and [{b1:.3f}, {b2:.3f}] "
+                "overlap on the same walkway edge."
+            )
+    fixed = {lo, hi, *(x for ap in apertures for x in ap)}
+    if refine is not None:
+        fixed |= {r for r in refine if lo < r < hi
+                  and not any(a1 < r < a2 for a1, a2 in apertures)}
+    fixed = sorted(fixed)
+    inside = {(round(a1, 9), round(a2, 9)) for a1, a2 in apertures}
+    chain = [fixed[0]]
+    for a, b in zip(fixed, fixed[1:]):
+        if b - a < 1e-9:
+            continue
+        in_range = refine is None or (a >= refine[0] - 1e-9
+                                      and b <= refine[1] + 1e-9)
+        if in_range and (round(a, 9), round(b, 9)) not in inside:
+            n = max(1, math.ceil((b - a) / max_segment - 1e-9))
+            chain += [a + (b - a) * k / n for k in range(1, n)]
+        chain.append(b)
+    return chain
+
+
 def _attach_walkway(out: PathfinderModel, walkway: WagonModule, spec: dict,
                     n_wagons: int, lookup_maps: dict, tol: float,
                     params: WalkwayParams, train_lo: float,
@@ -1302,10 +1395,42 @@ def _attach_walkway(out: PathfinderModel, walkway: WagonModule, spec: dict,
     generated so width and exit spacing can be varied. Its own 800 m of
     geometry is discarded.
 
-    The strip is a quad strip over a shared set of x breakpoints (walkway
-    ends, boarding-door apertures, exit apertures), so every portal is short
-    and perpendicular to the direction of travel. A fan triangulation here
-    made occupants weave and cost 55 % on RSET; see the module docstring.
+    The strip is built from two vertex chains, one per edge, zipped into
+    triangles. Every portal therefore spans the walkway width and is roughly
+    perpendicular to the direction of travel. A fan triangulation here made
+    occupants weave and cost 55 % on RSET; see the module docstring.
+
+    Each chain is refined so that no segment exceeds ``params.max_segment``.
+    The previous strip used only the mandatory breakpoints, which left
+    triangles up to 948 m long with a ~2 deg tip at a boarding-door corner.
+    In scenarios_v5/2031 r29, occupants 618 and 472 stepped off the train
+    right at such a tip, with 5-18 m of free walkway ahead. Each one then
+    stalled for 100-150 s in a 1 s stop-go cycle (0.25 s at ~0.03 m/s, then
+    0.75 s standing) and locked the column behind it. A paired test
+    (scenarios_test_lavka_E) confirmed the cause. Unsubdivided: 45 such
+    stalls, all starting at boarding doors, RSET +77 s median. 1 m: none.
+
+    Coarser is not safe either. The paired test scenarios_test_lavka_F
+    measured abreast locks: two same-direction occupants crawling side by
+    side with free walkway ahead, >= 20 s. 1 m: 71 s in 10 runs. 3 m:
+    1168 s. 3 m with vertices facing across the strip: 1373 s, one run
+    +430 s RSET. Unsubdivided: 3054 s. The door-corner stalls returned at
+    3 m as well. The 1 m mesh does add lateral swinging in queues: +20 %
+    swings >= 5 cm against 3 m, and +4 m (2 %) mean walked distance per
+    occupant over the same paired runs. RSET is unchanged (median 1107 s
+    against 1103 s).
+
+    Fine segments cost solver time (about 2x at 1 m).
+    ``params.refine_pad`` therefore limits refinement to the walked stretch.
+    Beyond the exits the walkway is a dead end that nobody entered in 40
+    test runs.
+
+    The chains are separate because an aperture must stay ONE mesh edge.
+    A breakpoint from the other edge must never split it. In the old shared
+    chain, a far-edge exit landed inside a near-edge boarding door
+    (scenarios_v5/2004). The door was then walled off from the walkway side,
+    and occupants were trapped. Points that would fall strictly inside an
+    aperture on a chain are simply left out of that chain.
     """
     model = walkway.model
     room_name = spec.get("room", "LAVKA")
@@ -1404,13 +1529,21 @@ def _attach_walkway(out: PathfinderModel, walkway: WagonModule, spec: dict,
                         "exit_spacing / train_offset_ratio."
                     )
 
-    # ---- breakpoints ------------------------------------------------------
-    breaks: set[float] = {lo, hi}
-    for b1, b2, _, _ in boarding:
-        breaks.update((b1, b2))
-    for e1, e2 in exits:
-        breaks.update((e1, e2))
-    chain_x = sorted(breaks)
+    # ---- vertex chains ----------------------------------------------------
+    near_apertures = [(b1, b2) for b1, b2, _, _ in boarding]
+    far_apertures: list[tuple[float, float]] = []
+    if params.exit_side == "far":
+        far_apertures += exits
+    else:
+        near_apertures += exits
+    # Walked stretch: occupants board along the whole train and leave by the
+    # exits, so they stay between the outermost train end or exit.
+    refine = None
+    if params.refine_pad is not None:
+        refine = (min(train_lo, *(e1 for e1, _ in exits)) - params.refine_pad,
+                  max(train_hi, *(e2 for _, e2 in exits)) + params.refine_pad)
+    near_x = _walkway_chain(lo, hi, near_apertures, params.max_segment, refine)
+    far_x = _walkway_chain(lo, hi, far_apertures, params.max_segment, refine)
 
     # Near-edge verts reuse the wagons' aperture verts -- sharing them is what
     # stitches the two navmeshes together.
@@ -1419,13 +1552,14 @@ def _attach_walkway(out: PathfinderModel, walkway: WagonModule, spec: dict,
 
     near_v: dict[float, int] = {}
     far_v: dict[float, int] = {}
-    for x in chain_x:
+    for x in near_x:
         existing = near_lookup.get(round(x, 6))
         if existing is not None:
             near_v[x] = existing
         else:
             near_v[x] = len(out.verts)
             out.verts.append(Vert(x, near_y, level_z))
+    for x in far_x:
         far_v[x] = len(out.verts)
         out.verts.append(Vert(x, far_y, level_z))
 
@@ -1455,19 +1589,32 @@ def _attach_walkway(out: PathfinderModel, walkway: WagonModule, spec: dict,
             logger.info("  %s marked UNAVAILABLE (close_door at t=0)", name)
 
     # ---- walls, end caps and triangles -----------------------------------
-    for a, b in zip(chain_x, chain_x[1:]):
+    for a, b in zip(near_x, near_x[1:]):
         if frozenset((near_v[a], near_v[b])) not in aperture_near:
             out.edges.append(Edge(kind="boundary", v1=near_v[a], v2=near_v[b]))
+    for a, b in zip(far_x, far_x[1:]):
         if frozenset((far_v[a], far_v[b])) not in aperture_far:
             out.edges.append(Edge(kind="boundary", v1=far_v[a], v2=far_v[b]))
     out.edges.append(Edge(kind="boundary", v1=near_v[lo], v2=far_v[lo]))
     out.edges.append(Edge(kind="boundary", v1=near_v[hi], v2=far_v[hi]))
 
-    for a, b in zip(chain_x, chain_x[1:]):
+    # Zipper: walk both chains left to right, always closing the triangle
+    # whose new vertex lies further back. Consecutive chain points become
+    # triangle edges, so every aperture is exactly one edge of one triangle.
+    # Orientation matches the old strip: CCW with near_y < far_y.
+    i = j = 0
+    n_tris = 0
+    while i < len(near_x) - 1 or j < len(far_x) - 1:
+        if j == len(far_x) - 1 or (i < len(near_x) - 1
+                                   and near_x[i + 1] <= far_x[j + 1]):
+            tri = (near_v[near_x[i]], near_v[near_x[i + 1]], far_v[far_x[j]])
+            i += 1
+        else:
+            tri = (near_v[near_x[i]], far_v[far_x[j + 1]], far_v[far_x[j]])
+            j += 1
         out.navmesh.append(Tri(room=walkway_room, state="open",
-                               v1=near_v[a], v2=near_v[b], v3=far_v[b]))
-        out.navmesh.append(Tri(room=walkway_room, state="open",
-                               v1=near_v[a], v2=far_v[b], v3=far_v[a]))
+                               v1=tri[0], v2=tri[1], v3=tri[2]))
+        n_tris += 1
 
     logger.info(
         "walkway generated: x=[%.1f, %.1f] = %.1f m ahead + %.1f m train + "
@@ -1493,8 +1640,11 @@ def _attach_walkway(out: PathfinderModel, walkway: WagonModule, spec: dict,
         exit_dist["behind"], exit_dist["nearest_usable"],
         int(exit_dist["count_available"]), int(exit_dist["count_alongside"]),
     )
-    logger.info("  %d verts per edge, %d triangles",
-                len(chain_x), 2 * (len(chain_x) - 1))
+    logger.info("  mesh: %d near + %d far verts, %d triangles, "
+                "max segment %.2f m over %s", len(near_x), len(far_x), n_tris,
+                params.max_segment,
+                f"x=[{refine[0]:.1f}, {refine[1]:.1f}]" if refine
+                else "the whole walkway")
 
     # The spacing is what is set, so check the spacing; the two distances
     # follow from it and are reported, not asked for.
@@ -1636,29 +1786,43 @@ def integrity_check(model: PathfinderModel, n_wagons: int) -> list[str]:
             )
 
     # Mesh-level stitching. A door row saying "room A <-> room B" is not an
-    # opening unless both rooms' triangles share the aperture's vertices;
+    # opening unless each room has a triangle whose EDGE is the aperture;
     # Pathfinder routes on the navmesh, not on the doors table. Checking only
     # the doors table (below) misses this entirely -- it is how a walkway
     # attached purely in the table passed as reachable while occupants could
     # not step onto it.
-    rooms_at_vert: dict[int, set[int]] = {}
+    #
+    # Touching both aperture verts is NOT enough. If another breakpoint lands
+    # strictly inside the aperture (a far-edge station exit overlapping a
+    # boarding door in x), the room's triangles still reach both end verts,
+    # but the aperture is split into two sub-edges that are written as walls.
+    # The door is then shut on that side while the doors table still routes
+    # occupants to it -- they walk up and get stuck (scenarios_v5/2004).
+    # Exterior doors (one side "-") are checked for their one room, which is
+    # what catches a station exit split the same way.
+    room_edges: set[tuple[int, frozenset]] = set()
     for t in model.navmesh:
-        for v in (t.v1, t.v2, t.v3):
-            rooms_at_vert.setdefault(v, set()).add(t.room)
+        for pair in ((t.v1, t.v2), (t.v2, t.v3), (t.v3, t.v1)):
+            room_edges.add((t.room, frozenset(pair)))
     door_rows = {d.node: d for d in model.doors}
     for e in model.edges:
         if e.door_node is None:
             continue
         door = door_rows.get(e.door_node)
-        if door is None or door.room_a is None or door.room_b is None:
+        if door is None:
             continue
-        shared = rooms_at_vert.get(e.v1, set()) & rooms_at_vert.get(e.v2, set())
+        aperture = frozenset((e.v1, e.v2))
         for room in (door.room_a, door.room_b):
-            if room not in shared:
+            if room is None or not 0 <= room < n_n:
+                continue
+            if (room, aperture) not in room_edges:
+                a, b = model.verts[e.v1], model.verts[e.v2]
                 problems.append(
-                    f"dvere {model.nodes[e.door_node].name!r} maji v [doors] "
-                    f"mistnost {model.nodes[room].name!r}, ale jeji navmesh "
-                    "nesdili verty apertury - otvor geometricky neexistuje"
+                    f"dvere {model.nodes[e.door_node].name!r} "
+                    f"x=[{min(a.x, b.x):.3f}, {max(a.x, b.x):.3f}] maji "
+                    f"v [doors] mistnost {model.nodes[room].name!r}, ale "
+                    "zadny jeji trojuhelnik nema aperturu jako hranu - "
+                    "otvor je z te strany zazdeny"
                 )
 
     # Room graph reachability: every room holding occupants must reach a room
@@ -1698,6 +1862,91 @@ def integrity_check(model: PathfinderModel, n_wagons: int) -> list[str]:
                 "mistnosti s osobami bez cesty k exitu: "
                 + str([model.nodes[r].name for r in trapped])
             )
+    problems += _check_walkway_profiles(model)
+    problems += _check_vestibules(model, n_wagons)
+    return problems
+
+
+def _check_vestibules(model: PathfinderModel, n_wagons: int) -> list[str]:
+    """Each occupant's `goto room` must name vestibules, and not the whole train.
+
+    The model does not record which wagon an occupant came from, so this
+    checks what it can. Every listed room must exist and be a vestibule.
+    In a multi-wagon train, no occupant may target every vestibule at once:
+    that is the train-wide list _localise_vestibules replaces. A train where
+    one wagon falls back to its only neighbour would trip this falsely; no
+    ICE3neo consist does.
+    """
+    problems: list[str] = []
+    rows = _section_rows(model, "[behaviors]")
+    all_vest = {i for i, n in enumerate(model.nodes) if _is_vestibule(n.name)}
+    seen: set[int] = set()
+    for occ in model.occupants:
+        b = occ.data.get("behavior")
+        if not isinstance(b, int) or not 0 <= b < len(rows) or b in seen:
+            continue
+        seen.add(b)
+        rooms = _goto_rooms(rows[b])
+        if not rooms:
+            continue
+        bad = [r for r in rooms if r not in all_vest]
+        if bad:
+            problems.append(f"[behaviors] {b}: goto room {bad} nejsou "
+                            "vystupni prostory (VYSTUP)")
+        if n_wagons > 1 and len(all_vest) > 1 and set(rooms) == all_vest:
+            problems.append(f"[behaviors] {b}: goto room obsahuje vsechny "
+                            f"vystupni prostory vlaku ({len(rooms)}); osoby "
+                            "by prechazely mezi vozy")
+    return problems
+
+
+def _check_walkway_profiles(model: PathfinderModel) -> list[str]:
+    """Each change_profile must land on a faithful walkway copy.
+
+    The copy may differ from its base profile only in NAME and the
+    door-choice keys of WALKWAY_OVERRIDABLE_KEYS. Any other difference
+    would change speed, size or steering when occupants step onto the
+    walkway, and the model would still load without complaint. See
+    _commit_exit_on_walkway.
+    """
+    problems: list[str] = []
+    dists = _section_rows(model, "[distributions]")
+    profs = []
+    for row in _section_rows(model, "[profiles]"):
+        try:
+            profs.append(json.loads(row.strip()))
+        except json.JSONDecodeError:
+            profs.append(None)
+    by_name = {p.get("OccProfile.NAME"): p for p in profs if p}
+    for i, row in enumerate(_section_rows(model, "[behaviors]")):
+        for d in re.findall(r"change_profile (\d+)", row):
+            d = int(d)
+            try:
+                urn = json.loads(dists[d])["urn"]
+                targets = [int(u["val"]) for u in urn]
+            except (IndexError, KeyError, TypeError, ValueError):
+                problems.append(f"chovani {i}: change_profile {d} neukazuje "
+                                "na rozdeleni profilu (urn)")
+                continue
+            for t in targets:
+                lav = profs[t] if 0 <= t < len(profs) else None
+                if lav is None:
+                    problems.append(f"chovani {i}: change_profile -> "
+                                    f"neexistujici profil {t}")
+                    continue
+                name = lav.get("OccProfile.NAME", "")
+                base = by_name.get(name.removesuffix(WALKWAY_PROFILE_SUFFIX))
+                if not name.endswith(WALKWAY_PROFILE_SUFFIX) or base is None:
+                    problems.append(f"chovani {i}: cilovy profil {name!r} "
+                                    "nema zakladni profil")
+                    continue
+                ignore = {"OccProfile.NAME"} | WALKWAY_OVERRIDABLE_KEYS
+                diff = sorted(k for k in set(base) | set(lav) if k not in ignore
+                              and base.get(k) != lav.get(k))
+                if diff:
+                    problems.append(f"profil {name!r} se od zakladniho lisi "
+                                    f"i v {diff} - na lavce by se zmenila "
+                                    "rychlost/tvar/chovani")
     return problems
 
 
@@ -1932,6 +2181,27 @@ def _apply_premovement(out: PathfinderModel, profiles: dict | None,
     return dict(spec)
 
 
+#: Room ids in a behaviour's `goto room` action (script text).
+GOTO_ROOM_RE = re.compile(r"goto room [\d,\s]+")
+
+#: Appended to a behaviour's name for its per-wagon copy (1-based wagon).
+VESTIBULE_BEHAVIOUR_TAG = " [vuz {:02d}]"
+
+
+def _is_vestibule(name: str) -> bool:
+    """True for a wagon's VYSTUP room: the walkway-level landing at the foot
+    of a boarding-door ramp, which is what `goto room` targets."""
+    return "VYSTUP" in name.upper()
+
+
+def _goto_rooms(script: str) -> list[int]:
+    """Room ids of the first `goto room` action, [] when there is none."""
+    m = GOTO_ROOM_RE.search(script)
+    if not m:
+        return []
+    return [int(t) for t in re.findall(r"\d+", m.group(0))]
+
+
 def _rebuild_behaviour(out: PathfinderModel, template: WagonModule,
                        dist_map: dict[int, int] | None = None) -> None:
     """Rewrite the 'goto room ...' list to the composed model's exit rooms.
@@ -1939,11 +2209,14 @@ def _rebuild_behaviour(out: PathfinderModel, template: WagonModule,
     The behaviour script hard-codes room ids. Copying it from a module would
     send occupants to rooms that no longer exist or, worse, to rooms that do
     exist but are the wrong ones -- a failure that does not raise.
+
+    This sets EVERY vestibule of the train, which is only the starting point:
+    _localise_vestibules then narrows each occupant's list to its own wagon.
     """
     rows = [r for r in out.lookup("[behaviors]") if r.strip()]
     if not rows:
         return
-    exits = [i for i, n in enumerate(out.nodes) if "VYSTUP" in n.name.upper()]
+    exits = [i for i, n in enumerate(out.nodes) if _is_vestibule(n.name)]
     if not exits:
         logger.warning("No _VYSTUP rooms found; [behaviors] left as-is.")
         out.raw["[behaviors]"] = [f"{i}: {r}" for i, r in enumerate(rows)]
@@ -1951,11 +2224,101 @@ def _rebuild_behaviour(out: PathfinderModel, template: WagonModule,
     room_list = ", ".join(str(i) for i in exits)
     rewritten = []
     for row in rows:
-        new = re.sub(r"goto room [\d,\s]+", f"goto room {room_list}", row)
+        new = GOTO_ROOM_RE.sub(f"goto room {room_list}", row)
         rewritten.append(new)
     out.raw["[behaviors]"] = [f"{i}: {r}" for i, r in enumerate(rewritten)]
     logger.info("[behaviors] goto room -> %d exit rooms: %s",
                 len(exits), room_list)
+
+
+def _localise_vestibules(out: PathfinderModel,
+                         wagon_vestibules: list[list[int]],
+                         occ_wagon: list[int]) -> dict[int, int]:
+    """Send every occupant to the vestibules of its OWN wagon.
+
+    Why, measured: with the train-wide list from _rebuild_behaviour, Goto
+    Rooms sends an occupant to "the Room that takes them the least amount
+    of time to reach" (Technical Reference, Goto Rooms). That time includes
+    the queues on the way but nothing after the vestibule. Occupants
+    therefore walked whole wagons away from a busy door and then back along
+    the walkway. In scenarios_test_lavka_D/9080 r01, 34 of 738 walked
+    >= 20 m inside the train away from the exit they finally used, at most
+    92 m: from x=242 to the vestibule at x=149, then 214 m back past their
+    start. Once the walkway itself was fixed, these occupants made up 37 of
+    the last 70 to leave across 10 runs.
+
+    Each single-wagon module lists only its own vestibules, so the
+    train-wide list was a side effect of composition, not a calibrated
+    choice. Choosing between the wagon's own doors (two in standard_2 and
+    gastro_2) stays, by queue as calibrated. Door switching inside the
+    wagon is intended; switching on the walkway is handled by
+    _commit_exit_on_walkway.
+
+    Fallback: a wagon without any vestibule borrows those of the nearest
+    wagon(s) that have one, both neighbours on a tie. It is logged as a
+    warning. No ICE3neo module needs it.
+
+    Implementation: every (behaviour, wagon) pair in use gets its own row
+    named "<behaviour> [vuz NN]". The first pair keeps the original index,
+    so the original row is never left orphaned. Call this after all other
+    behaviour edits so that the copies inherit them.
+
+    Returns {wagon index: occupants relocated}.
+    """
+    if len(occ_wagon) != len(out.occupants):
+        raise AssemblyError(
+            f"occupant-to-wagon map has {len(occ_wagon)} entries for "
+            f"{len(out.occupants)} occupants; an occupant was added or removed "
+            "after composition"
+        )
+    have = [w for w, rooms in enumerate(wagon_vestibules) if rooms]
+    if not have:
+        logger.warning("no VYSTUP rooms in any wagon; goto room left train-wide")
+        return {}
+    targets: list[list[int]] = []
+    for w, rooms in enumerate(wagon_vestibules):
+        if not rooms:
+            gap = min(abs(j - w) for j in have)
+            near = [j for j in have if abs(j - w) == gap]
+            rooms = sorted(r for j in near for r in wagon_vestibules[j])
+            logger.warning("wagon %d has no VYSTUP room; its occupants use "
+                           "those of wagon(s) %s", w + 1, [j + 1 for j in near])
+        targets.append(rooms)
+
+    rows = _section_rows(out, "[behaviors]")
+    base = list(rows)
+    copies: dict[tuple[int, int], int] = {}
+    kept: set[int] = set()
+    counts: dict[int, int] = {}
+    for occ, w in zip(out.occupants, occ_wagon):
+        b = occ.data.get("behavior")
+        if not isinstance(b, int) or not 0 <= b < len(base) \
+                or not GOTO_ROOM_RE.search(base[b]):
+            continue                     # parked, or no goto room at all
+        if (b, w) not in copies:
+            row = GOTO_ROOM_RE.sub(
+                "goto room " + ", ".join(str(r) for r in targets[w]),
+                base[b], count=1)
+            row = re.sub(r'"name":"([^"]*)"',
+                         lambda m: m.group(0)[:-1]
+                         + VESTIBULE_BEHAVIOUR_TAG.format(w + 1) + '"',
+                         row, count=1)
+            if b not in kept:
+                kept.add(b)
+                rows[b] = row
+                copies[(b, w)] = b
+            else:
+                rows.append(row)
+                copies[(b, w)] = len(rows) - 1
+        occ.data["behavior"] = copies[(b, w)]
+        counts[w] = counts.get(w, 0) + 1
+    out.raw["[behaviors]"] = [f"{i}: {r}" for i, r in enumerate(rows)]
+    for w in sorted(counts):
+        logger.info("vestibules wagon %02d: rooms %s, %3d occupants",
+                    w + 1, targets[w], counts[w])
+    logger.info("goto room per wagon: %d occupants, [behaviors] %d -> %d rows",
+                sum(counts.values()), len(base), len(rows))
+    return counts
 
 
 # Profile name marking occupants who are not modelled as self-evacuating.
@@ -2505,6 +2868,164 @@ def _pair_behaviours_to_profiles(out: PathfinderModel,
             pname, n,
             f"config asks for {spec_bh!r}, absent from [behaviors]"
             if spec_bh else "no pathfinder_behavior in occupant_profiles.yaml")
+    return counts
+
+
+#: Suffix of the walkway copy of a profile. 02_Dataset.py strips it, so a
+#: run reports the population by base profile whichever copy is logged.
+WALKWAY_PROFILE_SUFFIX = "_lavka"
+
+#: Profile keys the walkway copy may override: the door-choice parameters
+#: (Pathfinder 2026.2, Profiles > Door Choice tab). Nothing that moves or
+#: sizes the body may differ, so speed, shape and steering stay what they
+#: were in the wagon. The values come from train_modules.yaml
+#: (walkway.<name>.profile_on_walkway); integrity_check enforces this set.
+WALKWAY_OVERRIDABLE_KEYS = frozenset({
+    "OccProfile.CURR_DOOR_PREF",              # Current Door Preference
+    "OccProfile.LOCAL_QUEUE_TIME_FACTOR",     # Current Room Queue Time
+    "OccProfile.LOCAL_TRAVEL_TIME_FACTOR",    # Current Room Travel Time
+    "OccProfile.DIST_TRAVELLED_DOUBLE_DIST",  # Current Room Distance Penalty
+})
+
+
+def _commit_exit_on_walkway(out: PathfinderModel,
+                            overrides: dict | None) -> dict[str, int]:
+    """Switch evacuating occupants to walkway door-choice settings.
+
+    Why, measured: door choice is made per room on entry and re-evaluated
+    every second (Technical Reference, Door Choice). The walkway is ONE room
+    holding both exits. With the wagon defaults, occupants kept re-weighing
+    the exits by queue estimate. In scenarios_v5/2031 r29, 51 of 737
+    turned, some after 48 m. Head-on meetings on a walkway too narrow for
+    two then squeezed people abreast into the 1 s stop-go conflict cycle
+    (scenarios_test_lavka r04: a trio crawled for 2500 s). The config
+    typically sets Current Door Preference 100 % ("never switch doors once
+    an initial door is chosen") and a zero queue-time weight. The exit is
+    then the nearer one from where the occupant steps onto the walkway, so
+    flows diverge from the midpoint and never meet head-on.
+
+    Inside the wagon the profile's own settings stay, so occupants may still
+    pick and switch doors by queue there. The switch is a profile change
+    right after the behaviour's `goto room <VYSTUP...>`, i.e. in the
+    vestibule just before the walkway. Change Profile Property cannot do
+    it, because Current Door Preference is not among the properties the GUI
+    offers for it.
+
+    The walkway profile is a FULL copy of the occupant's profile; only NAME
+    and keys from WALKWAY_OVERRIDABLE_KEYS differ. A partial profile would be
+    a physics error, not a cosmetic one. After a profile change the occupant
+    keeps its percentile but draws from the NEW profile's distributions
+    (documentation, Change Profile Property), so a missing MAXVEL or SHAPE
+    would change speed and body size mid-run. integrity_check enforces this.
+
+    One caveat remains. Values customised on the occupant row
+    (PRIORITY_LEVEL, REAC_TIME, ...) are replaced by the profile's on the
+    switch (documentation, Customizing Occupants). That is inherent to
+    Change Profile and applies only from the vestibule on.
+
+    `overrides` maps a profile key to a constant {value, unit}. None or
+    empty disables the switch, leaving the wagon settings on the walkway
+    too.
+
+    Returns {profile name: occupants switched}.
+    """
+    if not overrides:
+        logger.warning("no profile_on_walkway in the walkway config: occupants "
+                       "keep wagon door-choice settings on the walkway and may "
+                       "turn back there")
+        return {}
+    bad = sorted(set(overrides) - WALKWAY_OVERRIDABLE_KEYS)
+    if bad:
+        raise AssemblyError(
+            f"profile_on_walkway may only set door-choice keys "
+            f"{sorted(WALKWAY_OVERRIDABLE_KEYS)}; got {bad}"
+        )
+    goto_room = re.compile(r"(goto room [\d,\s]+;\s*)")
+    beh_rows = _section_rows(out, "[behaviors]")
+    prof_rows = _section_rows(out, "[profiles]")
+
+    users: dict[int, set[int]] = {}
+    for occ in out.occupants:
+        b, p = occ.data.get("behavior"), occ.data.get("profile")
+        if isinstance(b, int) and isinstance(p, int):
+            users.setdefault(b, set()).add(p)
+
+    override_idx: dict[str, int] | None = None   # key -> [distributions] row
+    lavka_dist: dict[int, int] = {}      # base profile -> urn distribution
+    counts: dict[str, int] = {}
+    retarget: dict[tuple[int, int], int] = {}   # (behaviour, profile) -> new
+
+    for b in sorted(users):
+        script = re.search(r'"script":"([^"]*)"', beh_rows[b])
+        if not script or not goto_room.search(script.group(1)) \
+                or "goto exit" not in script.group(1):
+            continue                     # parked or non-evacuating
+        if "change_profile" in script.group(1):
+            raise AssemblyError(
+                f"behaviour {b} already contains change_profile: "
+                f"{script.group(1)!r}"
+            )
+        for p in sorted(users[b]):
+            if p not in lavka_dist:
+                try:
+                    fields = json.loads(prof_rows[p].strip())
+                except (IndexError, json.JSONDecodeError) as exc:
+                    raise AssemblyError(
+                        f"profile {p} is not a parseable JSON row: {exc}"
+                    ) from exc
+                name = fields.get("OccProfile.NAME", f"profile{p}")
+                if override_idx is None:
+                    # Rendered like any constant profile distribution: a
+                    # unitless factor becomes "0.0 ", exactly as the GUI
+                    # exports LOCAL_TRAVEL_TIME_FACTOR ("1.5 ").
+                    override_idx = {
+                        key: _append_lookup(out, "[distributions]", _dist_row(
+                            {"distribution": "constant", **spec}))
+                        for key, spec in sorted(overrides.items())
+                    }
+                fields["OccProfile.NAME"] = name + WALKWAY_PROFILE_SUFFIX
+                fields.update(override_idx)
+                lavka_idx = _append_lookup(
+                    out, "[profiles]", json.dumps(fields, separators=(",", ":")))
+                lavka_dist[p] = _append_lookup(
+                    out, "[distributions]",
+                    f'{{"urn":[{{"val":{lavka_idx},"weight":1.0}}],'
+                    f'"type":"int"}}')
+                logger.info("walkway profile %r -> profile %d (dist %d): %s",
+                            name + WALKWAY_PROFILE_SUFFIX, lavka_idx,
+                            lavka_dist[p],
+                            ", ".join(f"{k.split('.')[-1]}={v['value']}"
+                                      f"{(' ' + v['unit']) if v.get('unit') else ''}"
+                                      for k, v in sorted(overrides.items())))
+            row = goto_room.sub(
+                lambda m, d=lavka_dist[p]: f"{m.group(1)}change_profile {d}; ",
+                beh_rows[b], count=1)
+            if len(users[b]) == 1:
+                beh_rows[b] = row        # sole user: edit in place
+            else:
+                # A behaviour shared by several profiles must be split, since
+                # change_profile names ONE target profile.
+                pname = json.loads(prof_rows[p].strip()).get(
+                    "OccProfile.NAME", str(p))
+                row = re.sub(r'"name":"([^"]*)"',
+                             lambda m: f'"name":"{m.group(1)} ({pname})"', row)
+                beh_rows.append(row)
+                retarget[(b, p)] = len(beh_rows) - 1
+
+    for occ in out.occupants:
+        key = (occ.data.get("behavior"), occ.data.get("profile"))
+        if key in retarget:
+            occ.data["behavior"] = retarget[key]
+        p = occ.data.get("profile")
+        if p in lavka_dist:
+            name = json.loads(prof_rows[p].strip()).get("OccProfile.NAME", "")
+            counts[name] = counts.get(name, 0) + 1
+    out.raw["[behaviors]"] = [f"{i}: {r}" for i, r in enumerate(beh_rows)]
+    for name, n in sorted(counts.items()):
+        logger.info("exit commitment on walkway: %-20s %4d osob", name, n)
+    if not counts:
+        logger.warning("no evacuating behaviour with 'goto room ...; ... goto "
+                       "exit' found; occupants may still turn on the walkway")
     return counts
 
 
