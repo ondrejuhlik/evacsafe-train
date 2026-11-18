@@ -1,6 +1,6 @@
 # Stav projektu — kde navázat
 
-Stav k **15. 10. 2026**. Tenhle soubor je jediné místo, kde je zapsané, co
+Stav k **18. 11. 2026**. Tenhle soubor je jediné místo, kde je zapsané, co
 právě běží a co je otevřené. Detaily *proč* jsou v commit messages a
 v komentářích konfigurací — tady je jen orientace a další krok.
 
@@ -8,21 +8,68 @@ v komentářích konfigurací — tady je jen orientace a další krok.
 
 ## Další krok
 
-**XGBoost baseline na RSET a t(90 %) je hotový** — výsledky a jejich čtení
-v [`baseline_xgb.md`](baseline_xgb.md). Na v2 (split podle skladby
-soupravy): scénářová MAPE RSET 8,5 % v CV, 4,4 % na held-out formacích
-8 a 16 vozů, kotva sama 17,6 %; release gates nesplněny. Slabé místo je
-režim s frontami (rychlé varianty 15,5 %), který se zlepšuje s počtem
-scénářů (v1+v2: 8,1 %). Proto:
+**Vygenerovat všechny kampaně znovu opraveným generátorem.** Ve všech
+dosavadních kampaních (v1–v5) se lidé na lávce otáčeli, potkávali čelem
+a zasekávali (oddíl *Lávka* níže). Uživatel to vyhodnotil jako pro
+simulace diskvalifikující, takže **dosavadní kampaně do tréninku
+nepatří**. Generátor je opravený a ověřený na spárovaných testech.
 
-1. spustit kampaň v3 na vzdáleném PC (vygenerovaná 15. 10., viz níže),
-   stáhnout výstupy, udělat kontrolu záseků a trénink zopakovat na v2+v3,
-2. oversampling v `train_rset.yaml` vypnout, dokud nebudou prahy změřené —
-   ve všech srovnáních škodí,
-3. diagnostika t(90 %), který je horší než RSET.
+1. Rozhodnout plán nových kampaní: počet scénářů, seedy, zda zachovat
+   zaměření v5 (`focus` v `campaign.yaml`, zatím necommitnuté) a jaké
+   rozdělení mezi kampaně.
+2. Počítat s delším výpočtem: běh trvá zhruba 2,4× déle než ve v5.
+   Testovací scénář 2031 (13 vozů, 742 osob) potřebuje 459 s místo
+   191 s.
+3. Po každé kampani zkontrolovat artefakty lávky. Zatím na to existují
+   jen jednorázové skripty mimo repo (viz *Otevřené věci*).
+4. Zpracovat (`02_Dataset.py`), složit (`03_Build`) a trénink zopakovat.
 
-Z předchozího kroku je hotové: rozsahy `LenWagon`, `WidthAisle`, `CountOcc`
-podle modulů, `mc_floor_pct` 2,6 %, kotva `AnalyticalPreEvacMax`.
+Předchozí stav ML části: XGBoost baseline na RSET a t(90 %)
+([`baseline_xgb.md`](baseline_xgb.md)), trénink na v3+v4 (11. a 16. 11.,
+`04_results/train_rset/`). Diagnostika v3+v4 ukázala podhodnocení dlouhých
+evakuací s frontou na lávce. Proto vznikla zaměřená kampaň v5 a při jejím
+rozboru se našly artefakty lávky.
+
+---
+
+## Lávka — oprava generátoru (18. 11.)
+
+Všechno je v `train_assembly.py` a `config/train_modules.yaml`. Každá
+změna je ověřená spárovanými testy v `03_data/00_raw/scenarios_test_lavka*`:
+stejné osoby i semínka, mění se jen jedna věc.
+
+| artefakt | příčina | oprava |
+|---|---|---|
+| zazděné nástupní dveře (v5/2004) | bod exitu na protější hraně rozdělil aperturu dveří | každá hrana lávky má vlastní řetězec bodů; integritní kontrola hlídá apertury po hranách |
+| otáčení na lávce (v5/2031: 108 změn exitu za 10 běhů) | lávka je jedna místnost s oběma exity, volba se přehodnocuje každou sekundu podle front | ve výstupním prostoru přepnutí na profil `<profil>_lavka` (preference dveří 100 %, váha fronty 0) |
+| čelní střety a zaseknutí trojic (až 2500 s) | protiběžné proudy na lávce pro jednu osobu | totéž: k bližšímu exitu, proudy se od středu rozcházejí |
+| plížení u dveří s volnou lávkou (osoby 618, 472) | protáhlé trojúhelníky sítě (až 1005 m) | síť lávky s úseky 1 m (`max_segment`) |
+| chůze vlakem až 92 m od vlastního exitu | `goto room` mířil na všech 20 výstupních prostorů vlaku | `goto room` jen do výstupních prostorů vlastního vozu |
+| lávka 0,70–0,80 m (zaseknutí ≥ 120 s ve 24–32 % běhů v2 pod 0,90 m) | mez neodpovídala normě | `WidthWalkway` od 0,80 m podle TSI SRT čl. 4.2.1.6 |
+
+Výsledek na 0,80 m, scénář 9181 (konečné nastavení), 10 běhů:
+- 0 změn exitu, 0 čelních střetů, 0 plížení u dveří,
+- zaseknutí dvou osob vedle sebe celkem 65 s, nejdelší 23 s,
+- RSET 1085–1124 s bez odlehlých běhů (v5/2031: 1202–2492 s).
+
+**Vyvrácené a zamítnuté:**
+- Hrubší síť: úseky 3 m zrychlí výpočet o 44 %, ale zaseknutí vedle sebe
+  přibude 17× a vrátí se plížení u dveří.
+- Srovnání uzlů obou hran lávky nepomohlo a z generátoru vypadlo.
+- Hypotéza „síť za plížení nemůže“ (podle zaseknutí trojice na jemné síti)
+  byla chybná, trojice měla jiný mechanismus.
+
+**Cena a předpoklady:**
+- Na lávce jde každý k bližšímu exitu a exity si zátěž nerozdělí. Ve
+  scénáři 2031 vede ke vzdálenějšímu exitu 390 proti 347 osobám a jedna
+  větev končí asi o 145 s později. Vyvážení nejde mít bez protisměru;
+  jako předpoklad je to zapsané v `train_modules.yaml`.
+- Síť 1 m ve frontách mírně kličkuje: o 20 % víc výkyvů ≥ 5 cm než síť
+  3 m a o 2 % delší chůze. RSET se nemění.
+- Síť se zjemňuje jen mezi exity (`refine_pad: 20`). Za exity
+  v 50 bězích nevstoupil nikdo; výpočet je díky tomu o 14 % kratší.
+- Lidé nemohou použít dveře sousedního vozu. Ve 2031 má 124 ze 738 osob
+  bližší dveře v sousedním voze, nejvýš o 17 m.
 
 ---
 
@@ -30,6 +77,7 @@ podle modulů, `mc_floor_pct` 2,6 %, kotva `AnalyticalPreEvacMax`.
 
 | | stav |
 |---|---|
+| `train_assembly.py` | skládá soupravu z modulů vozů a generuje lávku; od 18. 11. s opravami lávky (viz výše) |
 | `01_Simulace.py` | generuje scénáře a Monte Carlo běhy, `--run` naváže simulace |
 | `campaign_runner.py` | spouští běhy paralelně, resume, `runs.csv` |
 | `02_Dataset.py` | extrakce do parquetů + kvantilové cíle křivky |
@@ -44,6 +92,8 @@ podle modulů, `mc_floor_pct` 2,6 %, kotva `AnalyticalPreEvacMax`.
 | v1 | konstantní, vlastní kalibrace modulů (μ 4,0, σ 0,7) | [5; 120] s | 42 |
 | v2 | 5 Lovregliových variant, váhy 3/3/3/1,5/1, jitter | [p0,1; p99,9], spodní mez ≥ 5 s | 42 |
 | v3 | **jen `pa_prompt`** (μ 3,429, σ 0,248, medián 30,8 s), jitter zachován | **[p5; p95]** po jitteru: 17,0–24,8 / 38,3–56,1 s | 44 |
+| v4 | jako v3 | jako v3 | 45 |
+| v5 | jako v3, zaměřená kampaň (`focus: v5_fronty`) | jako v3 | 46 |
 
 Truncaci řídí `truncate_quantiles` v `campaign.yaml`; ostatní varianty
 mají váhu 0, ale zůstávají v souboru, protože z nich `03_Build` čte
@@ -53,6 +103,10 @@ Původní v3 (seed 43, pět variant, vygenerovaná 2. 10.) je **zahozená**:
 lokálně odložená v `03_data/00_raw/_retired/scenarios_v3_seed43_5variant`,
 na vzdáleném PC z ní mohla být od 5. 10. spočítaná část běhů.
 Do tréninku nepatří.
+
+> **Kampaně v1–v5 jsou nahrazené.** Vznikly generátorem s artefakty lávky
+> (oddíl *Lávka* výše) a vygenerují se znovu. Popisy níže zůstávají jako
+> historie a kvůli postupům (náhrady běhů, vzdálené PC, úklid výstupů).
 
 ### Kampaň v1 — hotová
 
@@ -97,7 +151,16 @@ Ze sedmi zbylých scénářů s exity podél soupravy neselhal žádný — mez
 záseku není z geometrie předvídatelná, kontrola po každé kampani je
 proto povinná.
 
-### Kampaň v3 — vygenerovaná, čeká na spuštění
+### Kampaně v3, v4 a v5 — doběhlé
+
+v3 (400 scénářů, seed 44) a v4 (seed 45) jsou zpracované
+v `03_data/02_processed_v3` a `_v4` a byl na nich trénink
+(`default_campaigns: [v3, v4]` v `build_training.yaml`). v5 (200 scénářů,
+seed 46) je zaměřená na úzkou lávku, vysoké obsazení, 9+ vozů a převahu
+seniorů. Surová data jsou v `03_data/00_raw/scenarios_v5`, zpracovaná
+není. Při jejím rozboru se našly artefakty lávky.
+
+Původní příprava v3 na vzdálené PC (z 15. 10.) zůstává jako postup:
 
 `03_data/00_raw/scenarios_v3`, seed 44, 400 scénářů × 30 běhů = 12 000,
 vygenerováno 15. 10. (log `04_results/gen_v3_pa_prompt.log`, 0 chyb).
@@ -136,14 +199,29 @@ Postup po doběhnutí:
 
 **Velké:**
 
-- Přesnost v režimu s frontami (rychlé varianty reakce) — viz
-  `baseline_xgb.md`. Měřítkem je, jak se zlepší s kampaní v3.
+- Přesnost v režimu s frontami — viz `baseline_xgb.md` a diagnostika
+  v3+v4. Měřit se bude znovu na nových kampaních bez artefaktů lávky.
 - Chyba při inferenci: baseline dostává realizované statistiky běhu
   (`PreEvacmax`, `WSmin`, `DistWSmin`). Pro uživatele se musí nasamplovat,
   takže skutečná chyba bude vyšší než změřená — změřit.
 
+- **Kontrola artefaktů lávky po kampani není v repu.** Metriky z testů
+  lávky existují jen jako jednorázové skripty: změny exitu, čelní
+  střety, plížení s volnou lávkou, zaseknutí vedle sebe, chůze vlakem od
+  exitu. Čtou trajektorie z `.pfd`, jejichž formát je odvozený
+  zpětně. Patří do `tools/check_campaign.py`, prahy do
+  `data_validation.py`. Pozor: `prune_outputs.py` maže `.pfd`
+  u hotových běhů, takže kontrola musí proběhnout dřív.
+
 **Menší:**
 
+- Lávka: zbytková zaseknutí dvou osob vedle sebe jsou na síti 1 m
+  vzácná, ale nenulová (nejvýš 27 s ve 40 bězích). Nevysvětlené zůstává,
+  proč stará síť ve v5 kličkovala 2× méně než nové sítě při stejné šířce.
+- `WidthWalkway`: ČSN 73 7508 zatím není ověřená (TODO u zdroje).
+- `02_model/ICE3neo/ICE3neo_standard_2/ICE3neo_standard_2/` je ruční
+  export z GUI s `change_profile`. Katalog ho nečte a generátor teď
+  přepnutí profilu dělá sám, takže je to jen podklad.
 - `inject_profiles` se v kampani nevolá, takže široké profily
   (`Carrying_child`, `Crunches`) se nedistribuují a `RatioCarrying` je
   nula. Apertury na ně už připravené jsou (všech osm modulů 53,0 cm).
@@ -196,5 +274,7 @@ Tenhle soubor záměrně nekopíruje důvody. Když potřebuješ vědět *proč*
   podlaha pro RSET,
 - **`config/occupant_profiles.yaml`** — profily, rychlosti, šířky ramen,
   zdržení na rampě,
+- **`config/train_modules.yaml`** — lávka: síť, volba exitu na lávce,
+  měřené výsledky testů,
 - **`05_docs/exit_delay.md`** — zdržení při sestupu, kalibrace proti
   Najmanové.
