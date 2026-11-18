@@ -246,9 +246,19 @@ egress_target:
   - name: WidthWalkway
     unit: "m"
     kind: scenario_param
-    range: [0.70, 1.50]
-    source: "TSI SRT (EU 1303/2014) - lavka min. 0,75 m; CSN 73 7508"
+    range: [0.80, 1.50]
+    source: >
+      TSI SRT (EU 1303/2014) cl. 4.2.1.6 (a)(1): "The width of the walkway
+      shall be at least 0.8 m." (a)(4): prekazky smi sirku zuzit nejvyse na
+      0,7 m a jen na delce do 2 m - to je mistni zuzeni, ne sirka pasu.
+      Overeno v plnem zneni (legislation.gov.uk, priloha 2014-11-18).
+      TODO overit CSN 73 7508 - zatim necitovano.
     note: >
+      Dolni mez zvednuta 2026-11-18 z 0,70 na 0,80 m. Puvodni zdroj uvadel
+      "min. 0,75 m", ktere v cl. 4.2.1.6 neni, a souvisly pas 0,70-0,80 m
+      normu nesplnuje. Prave tam (a v 0,80-0,90 m) vznikala zaseknuti:
+      v2 zastaveni >= 120 s ve 24-32 % behu pod 0,90 m proti 1-3 % nad
+      1,00 m. Starsi tunely uzsi nez TSI by potrebovaly vlastni zdroj.
       Platna jen pro EgressMode = walkway_to_exit. Scenarova promenna;
       realizuje se parametrem walkway.geometry.width, ktery pas rozsiruje
       OD VLAKU - blizsi hrana je dana nastupnimi dvermi vozu a nehybe se.
