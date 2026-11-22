@@ -809,6 +809,7 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
     vert_maps: list[dict[int, int]] = []
     node_maps: list[dict[int, int]] = []
     wagon_vestibules: list[list[int]] = []   # per wagon: its VYSTUP room ids
+    wagon_x: list[tuple[float, float]] = []  # per wagon: x extent after shift
     occ_wagon: list[int] = []                # per occupant: its wagon index
     x_cursor = 0.0
     dropped_nodes: set[tuple[int, int]] = set()   # (module idx, node id)
@@ -878,6 +879,7 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
         wagon_vestibules.append(sorted(
             nmap[i] for i, n in enumerate(model.nodes)
             if i in nmap and _is_vestibule(n.name)))
+        wagon_x.append((x_lo + dx, x_hi + dx))
 
         # Doors.
         for i, d in enumerate(model.doors):
@@ -1030,7 +1032,8 @@ def assemble(consist: list[str], catalogue: dict, name: str, seed: int = 42,
     out.parked_occupants = _park_wheelchair_occupants(out, profiles)
     _commit_exit_on_walkway(out, (walkway_spec or {}).get("profile_on_walkway"))
     # Last of the behaviour edits: it copies each finished behaviour per wagon.
-    _localise_vestibules(out, wagon_vestibules, occ_wagon)
+    _localise_vestibules(out, wagon_vestibules, occ_wagon, wagon_x,
+                         (walkway_spec or {}).get("vestibule_neighbour_gap"))
     _rebuild_param(out, name)
     _rebuild_hierarchy(out, modules[0])
 
@@ -2231,9 +2234,59 @@ def _rebuild_behaviour(out: PathfinderModel, template: WagonModule,
                 len(exits), room_list)
 
 
+def vestibule_targets(wagon_vestibules: list[list[int]],
+                      wagon_x: list[tuple[float, float]],
+                      vest_x: dict[int, float],
+                      neighbour_gap: float | None
+                      ) -> tuple[list[list[int]], list[tuple[int, int, int]]]:
+    """Vestibules each wagon's occupants may target: own, plus a neighbour's
+    across a gangway that has no own vestibule near it.
+
+    For each gangway of wagon w: if every own vestibule lies further than
+    ``neighbour_gap`` from it, and the neighbour's vestibule nearest to the
+    gangway is nearer to it than any own one, that single vestibule is
+    added. None keeps own vestibules only.
+
+    Why: in scenarios_v6 the single-door rear car back_1 has its vestibule
+    17.4 m behind its front gangway, and the next car's vestibule is 1.2 m
+    in front of it. With own vestibules only, all ~45 occupants queued down
+    one aisle to one door, and about 1 run in 20 jammed there. 5 runs were
+    stuck at max_time and one cleared after 3400 s. That was 0.49 % of
+    back_1 runs, against 0.02 % in v3 with the train-wide list.
+
+    The two cars at one gangway can never both qualify. That would need each
+    one's vestibule to be nearer to the gangway than the other's. Flow
+    through a gangway is therefore one-way, and no counterflow in the 0.77 m
+    aperture is introduced. Two-door cars have vestibules about 1 m from both
+    gangways, so they never qualify at any sensible gap.
+
+    Returns (targets per wagon, [(wagon, neighbour, room added)]).
+    """
+    targets = [list(v) for v in wagon_vestibules]
+    added: list[tuple[int, int, int]] = []
+    if neighbour_gap is None:
+        return targets, added
+    for w, own in enumerate(wagon_vestibules):
+        if not own:
+            continue
+        for nb, seam in ((w - 1, wagon_x[w][0]), (w + 1, wagon_x[w][1])):
+            if not 0 <= nb < len(wagon_vestibules) or not wagon_vestibules[nb]:
+                continue
+            d_own = min(abs(vest_x[r] - seam) for r in own)
+            if d_own <= neighbour_gap:
+                continue
+            room = min(wagon_vestibules[nb], key=lambda r: abs(vest_x[r] - seam))
+            if abs(vest_x[room] - seam) < d_own and room not in targets[w]:
+                targets[w].append(room)
+                added.append((w, nb, room))
+    return [sorted(t) for t in targets], added
+
+
 def _localise_vestibules(out: PathfinderModel,
                          wagon_vestibules: list[list[int]],
-                         occ_wagon: list[int]) -> dict[int, int]:
+                         occ_wagon: list[int],
+                         wagon_x: list[tuple[float, float]] | None = None,
+                         neighbour_gap: float | None = None) -> dict[int, int]:
     """Send every occupant to the vestibules of its OWN wagon.
 
     Why, measured: with the train-wide list from _rebuild_behaviour, Goto
@@ -2257,6 +2310,11 @@ def _localise_vestibules(out: PathfinderModel,
     Fallback: a wagon without any vestibule borrows those of the nearest
     wagon(s) that have one, both neighbours on a tie. It is logged as a
     warning. No ICE3neo module needs it.
+
+    With ``neighbour_gap`` set (walkway spec key vestibule_neighbour_gap),
+    a single-door car also gets the neighbour's vestibule across a gangway
+    it has no own vestibule near. This is the back_1 jam fix; see
+    vestibule_targets.
 
     Implementation: every (behaviour, wagon) pair in use gets its own row
     named "<behaviour> [vuz NN]". The first pair keeps the original index,
@@ -2284,6 +2342,25 @@ def _localise_vestibules(out: PathfinderModel,
             logger.warning("wagon %d has no VYSTUP room; its occupants use "
                            "those of wagon(s) %s", w + 1, [j + 1 for j in near])
         targets.append(rooms)
+    if neighbour_gap is not None:
+        if wagon_x is None or len(wagon_x) != len(wagon_vestibules):
+            raise AssemblyError("vestibule_neighbour_gap needs the wagon extents")
+        pts: dict[int, list[float]] = {}
+        for t in out.navmesh:
+            pts.setdefault(t.room, []).extend(
+                out.verts[v].x for v in (t.v1, t.v2, t.v3))
+        vest_x = {r: sum(pts[r]) / len(pts[r]) for rooms in wagon_vestibules
+                  for r in rooms}
+        own_only = [t if wagon_vestibules[w] else [] for w, t in
+                    enumerate(targets)]
+        extended, added = vestibule_targets(own_only, wagon_x, vest_x,
+                                            neighbour_gap)
+        targets = [e if wagon_vestibules[w] else targets[w]
+                   for w, e in enumerate(extended)]
+        for w, nb, room in added:
+            logger.info("vestibules wagon %02d: + %d of wagon %02d across the "
+                        "gangway (own vestibule > %.1f m from it)",
+                        w + 1, room, nb + 1, neighbour_gap)
 
     rows = _section_rows(out, "[behaviors]")
     base = list(rows)

@@ -321,3 +321,33 @@ walkway:
     profile_on_walkway:
       OccProfile.CURR_DOOR_PREF:          {value: 100.0, unit: "%"}
       OccProfile.LOCAL_QUEUE_TIME_FACTOR: {value: 0.0, unit: ""}
+
+    # --------------------------------------------------------
+    # VYSTUPNI PROSTOR SOUSEDNIHO VOZU [m] (null = jen vlastni vuz)
+    # --------------------------------------------------------
+    # Osoby miri (goto room) do vystupnich prostoru VLASTNIHO vozu. Pokud
+    # vuz nema zadny vlastni vystupni prostor do teto vzdalenosti od
+    # nektereho prechodu a soused ma svuj k tomu prechodu bliz, prida se
+    # mu i ten jeden sousedni. Dvoudverove vozy maji vystupni prostory asi
+    # 1 m od obou prechodu, pravidlo se jich netyka. Jednodverove (back_1,
+    # standard_1, oospo_2) maji vlastni vystupni prostor 17-24 m od
+    # jednoho prechodu. Na jednom prechodu pravidlo nemohou splnit oba vozy
+    # zaroven, takze prechodem jde proud jen jednim smerem.
+    # Proc: v kampani v6 se zadni vuz back_1 (jediny vystupni prostor
+    # 17,4 m za prednim prechodem, sousedni 1,2 m pred nim) zasekl v 0,49 %
+    # behu (5 behu do max_time, 2086 r03 az po 3400 s), ve v3 s volbou
+    # po celem vlaku jen v 0,02 %.
+    # Overeno v scenarios_test_lavka_H (2026-11-19), hodnota 5,0 m. Behy
+    # jsou parovane s v6, meni se jen seznamy goto room.
+    #   - Pathfinder je deterministicky: nezmenena kopie 2010 r02 dala
+    #     totez u vsech 903 osob, vcetne 18 uviznutych.
+    #   - Vsech 6 zaseknuti v back_1 (2010, 2045, 2075, 2086, 2098, 2120)
+    #     zmizelo. RSET je v beznem rozsahu scenare (z -1,2 az +2,2).
+    #   - VEDLEJSI UCINEK, scenar 2010: RSET median +15 s (+2,2 %) ve 13 ze
+    #     14 paru, chuze na osobu -1,0 m. back_1 odchazi o 35 s drive, ale
+    #     sousedni vystupni prostory se sdileji a zatez se presouva retezem
+    #     voz 16 -> 15 -> 14 -> 13; voz 13 zpomalil o 38 s.
+    # Prijato 2026-11-19 (rozhodnuti uzivatele): sdileni dveri sousedniho
+    # vozu u prechodu je realisticke chovani, zaseknuti byl artefakt.
+    # Plati od kampane v7.
+    vestibule_neighbour_gap: 5.0
