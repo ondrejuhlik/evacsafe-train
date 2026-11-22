@@ -1,6 +1,6 @@
 # Stav projektu — kde navázat
 
-Stav k **18. 11. 2026**. Tenhle soubor je jediné místo, kde je zapsané, co
+Stav k **22. 11. 2026**. Tenhle soubor je jediné místo, kde je zapsané, co
 právě běží a co je otevřené. Detaily *proč* jsou v commit messages a
 v komentářích konfigurací — tady je jen orientace a další krok.
 
@@ -8,21 +8,56 @@ v komentářích konfigurací — tady je jen orientace a další krok.
 
 ## Další krok
 
-**Vygenerovat všechny kampaně znovu opraveným generátorem.** Ve všech
-dosavadních kampaních (v1–v5) se lidé na lávce otáčeli, potkávali čelem
-a zasekávali (oddíl *Lávka* níže). Uživatel to vyhodnotil jako pro
-simulace diskvalifikující, takže **dosavadní kampaně do tréninku
-nepatří**. Generátor je opravený a ověřený na spárovaných testech.
+**Spustit zaměřenou kampaň v8** (nakonfigurovaná 22. 11.) přes
+`EvacSafe.bat`, krok 1 a pak 2:
+- 200 scénářů × 15 běhů, seed 48, `focus: v8_fronta_uzka_lavka`
+  (`campaign.yaml`): lávka 0,80–0,95 m, obsazenost 0,80–1,00, 11–16 vozů,
+- míří na slabé místo modelu v7: fronta na lávce přes 318 s při lávce
+  do 0,937 m (25 scénářů, průměrná chyba 8,0 %, 32 % podhodnoceno o víc
+  než 10 %). Ve v7 leží v tomto rozsahu 59 % scénářů ve slabém místě,
+  v celé v7 jen 6 %,
+- `default_campaigns: [v7, v8]`; menu u kroků 1–3 nabízí v8, kroky 4–6
+  do jejího zpracování skončí chybou (samotná v7 jde přes
+  `--campaigns v7`),
+- výpočet zhruba 280 h čistého času (běhy v tomto rozsahu mají ve v7
+  medián 244 s), tedy asi 2,5–3,3 dne podle počtu souběžných běhů,
+- v8 není reprezentativní, trénuje se jen spolu s v7.
 
-1. Rozhodnout plán nových kampaní: počet scénářů, seedy, zda zachovat
-   zaměření v5 (`focus` v `campaign.yaml`, zatím necommitnuté) a jaké
-   rozdělení mezi kampaně.
-2. Počítat s delším výpočtem: běh trvá zhruba 2,4× déle než ve v5.
-   Testovací scénář 2031 (13 vozů, 742 osob) potřebuje 459 s místo
-   191 s.
-3. Po každé kampani zkontrolovat artefakty lávky. Zatím na to existují
-   jen jednorázové skripty mimo repo (viz *Otevřené věci*).
-4. Zpracovat (`02_Dataset.py`), složit (`03_Build`) a trénink zopakovat.
+**Model na v7** (`04_results/train_rset/v7_20261122_145346/`, 400 scénářů):
+RSET v křížové validaci MAPE 3,75 % (v3+v4: 5,03 %), R² 0,969, MAE 27,5 s,
+na držených soupravách MAPE 3,71 %. Splněny podmínky MAPE ≤ 4 %
+a podhodnocení ≤ 5 %, R² ≥ 0,97 chybí o 0,0006. TimeQ90 MAPE 4,83 %.
+Šum simulace (medián chyby průměru 11,9 s) je 2,3× pod chybou modelu.
+
+**Generování kampaní znovu opraveným generátorem.** Ve všech kampaních
+v1–v5 se lidé na lávce otáčeli, potkávali čelem a zasekávali (oddíl
+*Lávka* níže), v6 zasekávala zadní vůz. Do tréninku nepatří. **v7 je první
+kampaň bez artefaktů:** 6000 běhů ze 400 scénářů, 0 uvízlých, 10 odlehlých
+běhů (0,17 %; nenahrazeny, zůstaly v datech).
+
+**v7 nahrazuje v6.** v6 (stejný seed i scénáře) běžela s `goto room` jen
+do vlastního vozu. Zadní vůz `back_1` má ale jediný výstupní prostor až
+na konci a v 0,49 % jeho běhů se v něm dav zasekl. Oprava
+`vestibule_neighbour_gap: 5.0` (`train_modules.yaml`) přidá
+jednodveřovému vozu výstupní prostor souseda u přechodu. Ověřeno
+spárovaným testem `scenarios_test_lavka_H`: Pathfinder je deterministický,
+všech 6 zaseknutí zmizelo a RSET se ve scénáři 2010 zvýšil o 2 %, protože
+se sdílejí dveře sousedních vozů. Hotové běhy v6 zůstávají jako spárované
+srovnání, do tréninku nepatří.
+
+**15 běhů místo 30:** v7 změřila směrodatnou chybu průměru RSET scénáře
+v mediánu 1,86 % (p90 2,97 %). v3 a v4 měly při 30 bězích 1,5–1,6 %.
+Původní odhad ze scénáře 2031 (0,4–0,8 %) byl příliš optimistický, protože
+u malých scénářů rozhoduje nejpomalejší jednotlivec. `mc_floor_pct` ve
+`features_train.yaml` je stále 2,6 % (v2, 30 běhů) a čeká na přepsání na
+hodnotu z v7 (TODO). Scénáře s vysokou chybou průměru lze doplnit běhy
+16–30 beze změny hotových.
+
+Postup po v8:
+1. Zkontrolovat a zpracovat (krok 3). Zvážit nahrazení odlehlých běhů v7
+   a v8 přes `--replace-runs`, kontrola je jen hlásí a v datech zůstávají.
+2. Trénink na v7+v8 (krok 5) a diagnostika (krok 6): změnila se chyba ve
+   slabém místě a dotáhlo se R² přes 0,97?
 
 Předchozí stav ML části: XGBoost baseline na RSET a t(90 %)
 ([`baseline_xgb.md`](baseline_xgb.md)), trénink na v3+v4 (11. a 16. 11.,

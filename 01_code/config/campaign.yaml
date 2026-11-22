@@ -26,11 +26,14 @@ run:
   # v7: 400 (seed 47 ZAMERNE stejny jako v6), v6 s opravou zaseknuti
   # zadniho vozu (vestibule_neighbour_gap v train_modules.yaml). Shodne
   # scenare i semena behu, hotove behy v6 jsou tedy parove srovnani.
-  n_scenarios: 400
+  # v8: 200 zamerenych (seed 48), fronta na uzke lavce - viz focus nize.
+  # Pro dalsi reprezentativni kampan: n_scenarios 400, novy seed,
+  # focus: null.
+  n_scenarios: 200
 
   # Seed. Reprodukovatelnost cele kampane visi na nem, takze se zapisuje
   # do manifestu ke kazdemu radku.
-  seed: 47
+  seed: 48
 
   # Delka soupravy. 16 je maximum pro vysokorychlostni soupravy v EU.
   #
@@ -132,8 +135,8 @@ run:
 # Co v bloku neni, vzorkuje se jako obvykle (rozestup a dostupnost exitu,
 # poloha vlaku, sirka vychodu, doba pred pohybem).
 #
-# v6 je reprezentativni kampan, proto focus: null. Zamereni v5 (seed 46)
-# bylo nasledujici; pro zamerenou kampan ho sem vratit:
+# v6 a v7 byly reprezentativni (focus: null), v8 je zamerena (blok nize).
+# Zamereni v5 (seed 46) bylo nasledujici:
 #
 # focus:
 #   name: v5_fronty
@@ -152,7 +155,26 @@ run:
 #   # Relativni vahy mixu populace (chybejici = 1). Bez vah je tah rovnomerny.
 #   mix_weights:
 #     seniors_dominant: 2.0
-focus: null
+#
+# PRO DALSI BEZNOU KAMPAN BLOK NIZE NAHRADIT focus: null.
+focus:
+  name: v8_fronta_uzka_lavka
+  reason: >
+    Diagnostika v7 (2026-11-22, model v7_20261122_145346): nejhorsi oblast
+    je fronta na lavce QueueTimeWalkway > 318 s pri WidthWalkway <= 0,937 m.
+    Ma 25 scenaru (6 % v7), prumernou APE RSET 8,0 % a 32 % z nich je
+    podhodnoceno o > 10 %, zbytek prostoru ma 2,8 %. Vsechny maji 11-16
+    vozu, 60 % jediny exit, obsazenost median 0,91 a mix rovnomerny.
+    Ve v7 lezi v tomto rozsahu 34 scenaru, z nich 59 % ve slabe oblasti.
+    Rozsah pokryva 20 z 25 slabych scenaru.
+  ranges:
+    WidthWalkway: [0.80, 0.95]          # cely rozsah [0,80; 1,50]
+    LoadFactor: [0.80, 1.00]            # cely rozsah [0,5; 1,0], power k zustava
+  min_wagons: 11
+  max_wagons: 16
+  # Bez mix_weights: slaba oblast neni vazana na skladbu populace.
+  # Podil jednoho exitu (60 % ve slabe oblasti) zamereni neumi zvysit,
+  # zustava exits.p_one_blocked 0,3.
 
 # ------------------------------------------------------------
 # Dostupnost exitu
