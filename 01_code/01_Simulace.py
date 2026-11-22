@@ -304,11 +304,13 @@ def load_campaign(path: Path) -> dict:
         # Doba pred pohybem. Prazdny slovnik = zadna variace, tedy
         # rozdeleni, ktere nesou moduly.
         "premovement": cfg.get("premovement") or {},
+        # Zamereni kampane na podoblast. Prazdny slovnik = cely prostor.
+        "focus": cfg.get("focus") or {},
     }
 
 
-def sample_population_mix(rng: np.random.Generator, population: dict
-                          ) -> tuple[str, dict | None]:
+def sample_population_mix(rng: np.random.Generator, population: dict,
+                          weights: dict | None = None) -> tuple[str, dict | None]:
     """Draw one named mix and jitter it around its preset.
 
     The name is drawn uniformly over the mixes, so every corner of the
@@ -326,7 +328,13 @@ def sample_population_mix(rng: np.random.Generator, population: dict
     if not mixes:
         return "as_exported", None
     names = sorted(mixes)
-    name = names[int(rng.integers(len(names)))]
+    if weights:
+        # Focused campaign: some corners drawn more often. Without weights
+        # the original uniform draw stays, so older campaigns reproduce.
+        p = np.array([float(weights.get(n, 1.0)) for n in names])
+        name = names[int(rng.choice(len(names), p=p / p.sum()))]
+    else:
+        name = names[int(rng.integers(len(names)))]
     preset = mixes[name]
     if not preset:
         return name, None
@@ -486,6 +494,28 @@ def feature_ranges(names) -> dict[str, tuple[float, float, str, float]]:
                 f"{bounds[0]}; a log scale needs a positive lower bound."
             )
         out[name] = (bounds[0], bounds[1], dist, exponent)
+    return out
+
+
+def apply_focus(ranges: dict, focus: dict) -> dict:
+    """Narrow sampling ranges to the sub-ranges a focused campaign asks for.
+
+    A focus only ever narrows: a sub-range reaching outside the range in
+    features_train.yaml is an error, because that range carries the
+    normative source and the model's validity (CLAUDE.md rules 1 and 3).
+    The sampling distribution of the feature is kept.
+    """
+    out = dict(ranges)
+    for name, sub in ((focus or {}).get("ranges") or {}).items():
+        if name not in out:
+            continue
+        lo, hi, dist, expo = out[name]
+        flo, fhi = float(sub[0]), float(sub[1])
+        if not (lo <= flo < fhi <= hi):
+            raise AssemblyError(
+                f"focus {name} [{flo}, {fhi}] is not inside the range "
+                f"[{lo}, {hi}] of features_train.yaml")
+        out[name] = (flo, fhi, dist, expo)
     return out
 
 
@@ -736,6 +766,17 @@ def main(argv=None) -> int:
             camp[key] = flag
     if args.seed is not None:
         camp["seed"] = args.seed
+    focus = camp["focus"]
+    if focus:
+        for key in ("min_wagons", "max_wagons"):
+            if key in focus:
+                camp[key] = int(focus[key])
+        if not (3 <= camp["min_wagons"] <= camp["max_wagons"]):
+            logger.error("focus: neplatny rozsah vagonu %d-%d",
+                         camp["min_wagons"], camp["max_wagons"])
+            return 1
+        logger.warning("ZAMERENA KAMPAN '%s': %s", focus.get("name", "focus"),
+                       focus.get("reason", "").strip())
     logger.info("kampan: %s", args.campaign.name)
     logger.info("  scenaru %d po %d Monte Carlo bezich, seed %d, "
                 "vagonu %d-%d, max_time %g s",
@@ -792,7 +833,7 @@ def main(argv=None) -> int:
                 camp["seed"])
 
     try:
-        ranges = feature_ranges(WALKWAY_VARS)
+        ranges = apply_focus(feature_ranges(WALKWAY_VARS), focus)
     except AssemblyError as exc:
         logger.error("%s", exc)
         return 1
@@ -803,8 +844,8 @@ def main(argv=None) -> int:
                     WALKWAY_VARS[name])
 
     try:
-        load_lo, load_hi, load_dist, load_expo = feature_ranges(
-            {"LoadFactor": None})["LoadFactor"]
+        load_lo, load_hi, load_dist, load_expo = apply_focus(feature_ranges(
+            {"LoadFactor": None}), focus)["LoadFactor"]
     except AssemblyError as exc:
         logger.error("%s", exc)
         return 1
@@ -833,7 +874,8 @@ def main(argv=None) -> int:
                  for name, (lo, hi, dist, expo) in ranges.items()}
             _ = sample_consist(consist_rng, catalogue, camp["min_wagons"],
                                camp["max_wagons"], camp["composition"])
-            _ = sample_population_mix(param_rng, camp["population"])
+            _ = sample_population_mix(param_rng, camp["population"],
+                                      focus.get("mix_weights"))
             _ = sample_premovement(param_rng, camp["premovement"])
             continue
         drawn = {name: draw(param_rng, lo, hi, dist, expo)
@@ -869,7 +911,8 @@ def main(argv=None) -> int:
         # aggregated per consist; see module_geometry for what the files
         # answer and what they do not.
         geom = consist_geometry(consist, module_geom)
-        pop_name, pop_mix = sample_population_mix(param_rng, camp["population"])
+        pop_name, pop_mix = sample_population_mix(param_rng, camp["population"],
+                                                  focus.get("mix_weights"))
         pre_name, pre_spec = sample_premovement(param_rng, camp["premovement"])
 
         row = {
