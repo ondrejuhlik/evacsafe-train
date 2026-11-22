@@ -20,11 +20,17 @@ run:
   # Kolik scenaru vygenerovat. Kazdy scenar je jedna geometrie a jedno
   # obsazeni; opakovane behy tehoz scenaru se resi az v 02_Dataset.py,
   # protoze GroupKFold se dela podle Scenario.
+  # v3: 400 (seed 44), v4: 200 (seed 45), v5: 200 zamerenych (seed 46).
+  # v6: 400 (seed 47), prvni kampan po oprave lavky (2026-11-18), bez
+  # zamereni. v1-v5 nesou artefakty lavky a nahrazuje je (05_docs/stav.md).
+  # v7: 400 (seed 47 ZAMERNE stejny jako v6), v6 s opravou zaseknuti
+  # zadniho vozu (vestibule_neighbour_gap v train_modules.yaml). Shodne
+  # scenare i semena behu, hotove behy v6 jsou tedy parove srovnani.
   n_scenarios: 400
 
   # Seed. Reprodukovatelnost cele kampane visi na nem, takze se zapisuje
   # do manifestu ke kazdemu radku.
-  seed: 44
+  seed: 47
 
   # Delka soupravy. 16 je maximum pro vysokorychlostni soupravy v EU.
   #
@@ -79,7 +85,23 @@ run:
   # rychlosti cele populace - ten z exportu modulu, ktery ma stredni
   # rychlost 0,989 m/s proti 0,999-1,036 u novych tahu, tedy pomaly
   # vzorek, jehoz bias by prosel celym datasetem.
-  runs_per_scenario: 30
+  #
+  # POCET BEHU: v1-v5 30, od v6 15 (2026-11-18). Model se uci prumer RSET
+  # pres behy scenare, rozhoduje tedy smerodatna odchylka prumeru
+  # SE = s/sqrt(n). Konvergencni studie prumeru a SD (2000 nahodnych
+  # poradi behu):
+  #   opraveny generator (scenar 2031, 5 variant po 10 behu): CV RSET
+  #     1,2-2,6 %; prumer v +-1 % od 1.-4. behu (p90 3.-7.), SD v +-30 %
+  #     od 4.-6. behu; SE pri 10 behu 0,4-0,8 %,
+  #   stary generator (v5 pa_prompt, 32 scenaru po 30): CV 15,8 %
+  #     (median); prumer v +-1 % az od 26. behu; SE pri 30 behu 2,9 %.
+  # Velky rozptyl delaly artefakty lavky (05_docs/stav.md). 15 behu drzi
+  # SE <= 1 % do CV 3,9 %, tedy s rezervou 1,5x proti nejhorsi namerene
+  # variante. Chyba modelu je 5,0 % (MAPE), cil <= 4 %.
+  # Semena behu zavisi na cisle behu, ne na jejich poctu, takze scenar
+  # s vysokou SE (tools/check_dataset.py, mc_se_pct) lze pozdeji doplnit
+  # behy 16-30 bez zmeny hotovych.
+  runs_per_scenario: 15
 
   # Kolik behu paralelne. Cte to campaign_runner.py jako vychozi hodnotu,
   # --jobs ji prebije. Stroj ma 24 jader, ale solver je jednovlaknovy
@@ -100,6 +122,37 @@ run:
   # kde behy trvaji nejdele. Zvyseni je zdarma - solver konci, kdyz uz
   # nikdo nemuze postoupit, ne na max_time.
   max_time: 10000.0
+
+# ------------------------------------------------------------
+# ZAMERENI KAMPANE
+# ------------------------------------------------------------
+# Zuzi vzorkovani na podoblast, kde model selhava. Rozsahy jsou VZDY
+# podrozsahy tech z features_train.yaml (01_Simulace.py jinak skonci
+# chybou) - zamereni meni hustotu vzorku, ne platnost modelu.
+# Co v bloku neni, vzorkuje se jako obvykle (rozestup a dostupnost exitu,
+# poloha vlaku, sirka vychodu, doba pred pohybem).
+#
+# v6 je reprezentativni kampan, proto focus: null. Zamereni v5 (seed 46)
+# bylo nasledujici; pro zamerenou kampan ho sem vratit:
+#
+# focus:
+#   name: v5_fronty
+#   reason: >
+#     Diagnostika v3+v4 (2026-11-11): model podhodnocoval dlouhe evakuace s
+#     frontou na lavce. Nejhorsi oblast WidthWalkway <= 0,78 m (55 scenaru,
+#     44 % podhodnoceno o > 10 %), dale LoadFactor >= 0,94, 9+ vozu a
+#     prevaha senioru. Kampan zahusti prave tento roh.
+#   ranges:
+#     # v5 bezela na [0,70; 0,90]. Od 2026-11-18 je dolni mez TSI 0,80 m
+#     # (features_train.yaml), generator by 0,70 odmitl.
+#     WidthWalkway: [0.80, 0.90]          # cely rozsah [0,80; 1,50]
+#     LoadFactor: [0.80, 1.00]            # cely rozsah [0,5; 1,0], power k zustava
+#   min_wagons: 9
+#   max_wagons: 16
+#   # Relativni vahy mixu populace (chybejici = 1). Bez vah je tah rovnomerny.
+#   mix_weights:
+#     seniors_dominant: 2.0
+focus: null
 
 # ------------------------------------------------------------
 # Dostupnost exitu
