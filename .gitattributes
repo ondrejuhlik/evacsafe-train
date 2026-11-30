@@ -6,3 +6,6 @@
 *.parquet binary
 *.xlsx binary
 *.pdf binary
+
+# Davkove soubory musi mit CRLF, jinak je cmd.exe cte nespolehlive
+*.bat text eol=crlf

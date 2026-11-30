@@ -41,6 +41,8 @@ import yaml
 from scipy.stats import norm
 from sklearn.model_selection import GroupKFold
 
+import importlib
+
 import data_validation as dv
 from logging_setup import (
     CONFIG_DIR,
@@ -53,11 +55,19 @@ from logging_setup import (
 
 logger = logging.getLogger(__name__)
 
+# Module name starts with a digit, so it cannot be imported with a statement.
+dataset_mod = importlib.import_module("02_Dataset")
+
 SCRIPT = "03_Build_Training_Data.py"
 
 BUILD_YAML = CONFIG_DIR / "build_training.yaml"
 CAMPAIGN_YAML = CONFIG_DIR / "campaign.yaml"
 TRAIN_RSET_YAML = CONFIG_DIR / "train_rset.yaml"
+PROFILES_YAML = CONFIG_DIR / "occupant_profiles.yaml"
+
+#: Points along the train at which the geometric distance to the nearest
+#: usable exit is evaluated (input-only features).
+GEO_GRID = 201
 
 #: Columns that identify a row or carry a target; never model inputs.
 META_COLUMNS = ["Campaign", "Scenario", "Group", "Run", "Consist", "PreEvacVariant",
@@ -80,6 +90,18 @@ def build_parser():
         type=float,
         default=0.95,
         help="Drop one of each feature pair above this |correlation|.",
+    )
+    parser.add_argument(
+        "--feature-set",
+        default=None,
+        help="Named feature set from build_training.yaml feature_sets (e.g. "
+             "'inputs' = scenario inputs only). Output goes to <tag>_<set>.",
+    )
+    parser.add_argument(
+        "--keep-flagged",
+        action="store_true",
+        help="Keep scenarios that tools/check_campaign.py flagged "
+             "(build_training.yaml scenario_filter).",
     )
     parser.add_argument(
         "--no-oversample",
@@ -143,6 +165,89 @@ def variant_bounds_from(campaign_cfg: dict) -> dict[str, tuple[float, float]]:
             for k, v in campaign_cfg["premovement"]["variants"].items()}
 
 
+def flagged_scenarios(name: str, spec: dict) -> pd.DataFrame:
+    """Scenarios flagged by tools/check_campaign.py, with the reason.
+
+    The rule lives in 02_Dataset.read_flagged, which also keeps these
+    scenarios out of the dataset in the first place and records them in
+    dataset_manifest.yaml. The processed folder is therefore enough on a
+    machine that does not hold the campaign: check_runs.csv is read when it
+    is there (it covers datasets extracted with --keep-flagged or before
+    check_campaign), the manifest otherwise.
+    """
+    path = REPO_ROOT / spec["check_runs"]
+    if path.is_file():
+        flagged = dataset_mod.read_flagged(path)
+    else:
+        manifest_path = (REPO_ROOT / spec["dataset"]).parent / "dataset_manifest.yaml"
+        manifest = _load_yaml(manifest_path) if manifest_path.is_file() else {}
+        if not manifest.get("scenario_filter_applied"):
+            raise FileNotFoundError(
+                f"Campaign {name}: the dataset was extracted without the scenario "
+                f"filter and {path} is missing. Re-run step 3 (check_campaign, "
+                f"02_Dataset) where the campaign lies, copy check_runs.csv here, "
+                f"or use --keep-flagged.")
+        if manifest.get("scenario_filter_rule") != dataset_mod.FLAG_RULE:
+            # Extracted under the older rule that also skipped scenarios with
+            # warnings; those runs are not in the dataset and cannot be restored.
+            raise FileNotFoundError(
+                f"Campaign {name}: the dataset was extracted under another scenario "
+                f"filter rule ({manifest.get('scenario_filter_rule', 'with warnings')}, "
+                f"now {dataset_mod.FLAG_RULE}) and {path} is missing. Re-run step 3 "
+                f"where the campaign lies, or copy check_runs.csv here.")
+        flagged = manifest.get("scenarios_skipped_flagged") or {}
+        logger.info("Campaign %s: no check_runs.csv here; %d flagged scenarios were "
+                    "already left out by 02_Dataset (dataset_manifest.yaml)",
+                    name, len(flagged))
+    return pd.DataFrame({"Scenario": list(flagged), "reason": list(flagged.values())},
+                        columns=["Scenario", "reason"])
+
+
+def drop_flagged(df: pd.DataFrame, name: str, spec: dict,
+                 enabled: bool) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Remove flagged scenarios of one campaign; return (frame, excluded)."""
+    none = pd.DataFrame(columns=["Campaign", "Scenario", "reason"])
+    if not enabled:
+        return df, none
+    if not spec.get("check_runs"):
+        logger.info("Campaign %s: no check_runs in build_training.yaml, no scenario filter",
+                    name)
+        return df, none
+    flagged = flagged_scenarios(name, spec)
+    before_rows, before_scen = len(df), df["Scenario"].nunique()
+    df = df[~df["Scenario"].isin(flagged["Scenario"])].reset_index(drop=True)
+    logger.info("Campaign %s: flagged scenarios dropped: %d -> %d scenarios, %d -> %d rows",
+                name, before_scen, df["Scenario"].nunique(), before_rows, len(df))
+    check_lock_marking(df, name, spec)
+    flagged.insert(0, "Campaign", name)
+    return df, flagged
+
+
+def check_lock_marking(df: pd.DataFrame, name: str, spec: dict) -> None:
+    """Refuse a dataset that does not mark the locked runs of check_runs.csv.
+
+    Locked runs are dropped one by one through RunValid, which 02_Dataset
+    sets from check_runs.csv at extraction. A dataset extracted before the
+    campaign check knew the status would keep them silently.
+    """
+    path = REPO_ROOT / spec["check_runs"]
+    if not path.is_file():
+        return
+    scen = set(df["Scenario"].astype(str))
+    locked = {k for k in dataset_mod.read_locked_runs(path) if k[0] in scen}
+    marked = (set(zip(df.loc[df["RunLock"], "Scenario"].astype(str),
+                      df.loc[df["RunLock"], "Run"].astype(str)))
+              if "RunLock" in df.columns else set())
+    if locked != marked:
+        raise ValueError(
+            f"Campaign {name}: check_runs.csv lists {len(locked)} locked runs, the "
+            f"dataset marks {len(marked)} ({len(locked - marked)} unmarked). The "
+            f"dataset predates the check; re-run step 3 (02_Dataset) for this campaign.")
+    if locked:
+        logger.info("Campaign %s: %d locked runs in %d scenarios marked RunValid=False",
+                    name, len(locked), len({s for s, _ in locked}))
+
+
 # --------------------------------------------------------------------------
 # Derived features (formulas from features_train.yaml)
 # --------------------------------------------------------------------------
@@ -170,15 +275,18 @@ def add_derived_features(df: pd.DataFrame) -> list[str]:
 
     df["QueueTimeDoor"] = df["CountOcc"] / (fs * df["WidthEgressEff"])
     df["QueueTimeAisle"] = df["CountOccPerWagonMax"] / (fs * df["WidthAisle"])
+    # Everybody leaves along the walkway; with two usable exits the stream
+    # splits into two directions.
+    df["QueueTimeWalkway"] = df["CountOcc"] / (
+        fs * df["WidthWalkway"] * np.maximum(df["CountExitsAvailable"], 1))
     df["TravelTimeCritical"] = df["DistWSmin"] / df["WSmin"]
 
     df["AnalyticalRSETWalk"] = df["PreEvacmax"] + df["TravelTimeCritical"]
     # EgressStepTime is not computed: its step_time_model is still a TODO in
     # features_train.yaml and StepDrop needs HeightFloorToTOR, which the
     # dataset does not carry. The anchor is therefore the walk + queue form.
-    df["AnalyticalRSET"] = df["AnalyticalRSETWalk"] + np.maximum(
-        df["QueueTimeDoor"], df["QueueTimeAisle"]
-    )
+    df["AnalyticalRSET"] = df["AnalyticalRSETWalk"] + np.maximum.reduce([
+        df["QueueTimeDoor"], df["QueueTimeAisle"], df["QueueTimeWalkway"]])
     df["PreEvacRSETRatio"] = df["PreEvacmax"] / df["AnalyticalRSET"]
     df["AnalyticalPreEvacMax"] = analytical_pre_evac_max(
         df["PreEvacMu"].to_numpy(float),
@@ -197,7 +305,62 @@ def add_derived_features(df: pd.DataFrame) -> list[str]:
 
     df["CongestionPenalty"] = df["RSET"] - df["AnalyticalRSET"]
 
+    add_input_only_features(df, fs)
     return ["EgressStepTime", "StepDrop", "DoorStep", "DoorOrigin", "CountStationExits"]
+
+
+def profile_mean_speeds() -> dict[str, float]:
+    """Mean walking speed of the three age profiles (occupant_profiles.yaml)."""
+    profiles = _load_yaml(PROFILES_YAML)["profiles"]
+    return {k: float(profiles[k]["speed"]["mean"]) for k in ("children", "adults", "seniors")}
+
+
+def add_input_only_features(df: pd.DataFrame, fs: float) -> None:
+    """Estimates of the per-run statistics from scenario inputs alone.
+
+    Dist*, WS* and PreEvac* are realizations of one run (Dist* even travelled
+    distances from the solver output), unknown before a simulation. These
+    replace them for the 'inputs' feature set (features_train.yaml).
+
+    Geometry along the walkway: nose at x = 0, tail at x = LenTrain, exit
+    ahead at -DistExitAhead, exit behind at LenTrain + DistExitBehind; a
+    negative distance puts the exit alongside the train. Occupants go to the
+    nearer usable exit (profile_on_walkway) and are spread evenly along the
+    train.
+    """
+    needed = ["LenTrain", "DistExitAhead", "DistExitBehind", "ExitAheadAvailable",
+              "ExitBehindAvailable", "CountOcc", "WidthWalkway", "RatioChildren", "RatioElderly"]
+    missing = [c for c in needed if c not in df.columns or df[c].isna().any()]
+    if missing:
+        # Older campaigns lack the exit geometry; the default set does not need it.
+        logger.warning("Input-only features skipped, columns missing or incomplete: %s",
+                       ", ".join(missing))
+        return
+    length = df["LenTrain"].to_numpy(float)
+    x = np.linspace(0.0, 1.0, GEO_GRID)[None, :] * length[:, None]
+    ahead_ok = df["ExitAheadAvailable"].to_numpy(float) > 0
+    behind_ok = df["ExitBehindAvailable"].to_numpy(float) > 0
+    d_ahead = np.abs(x + df["DistExitAhead"].to_numpy(float)[:, None])
+    d_behind = np.abs(length[:, None] + df["DistExitBehind"].to_numpy(float)[:, None] - x)
+    d_ahead[~ahead_ok] = np.inf
+    d_behind[~behind_ok] = np.inf
+    nearest = np.minimum(d_ahead, d_behind)
+    if not np.isfinite(nearest).all():
+        raise ValueError("Scenario without any usable exit: input-only distances undefined.")
+    df["DistGeoMax"] = nearest.max(axis=1)
+    df["DistGeoMean"] = nearest.mean(axis=1)
+
+    share_ahead = (d_ahead <= d_behind).mean(axis=1)
+    df["CountOccWalkwayDir"] = df["CountOcc"] * np.maximum(share_ahead, 1.0 - share_ahead)
+    df["QueueTimeWalkwayDir"] = df["CountOccWalkwayDir"] / (fs * df["WidthWalkway"])
+
+    v = profile_mean_speeds()
+    rest = 1.0 - df["RatioChildren"] - df["RatioElderly"]
+    df["WSExpected"] = (df["RatioChildren"] * v["children"] + df["RatioElderly"] * v["seniors"]
+                        + rest * v["adults"])
+    df["TravelTimeGeo"] = df["DistGeoMax"] / df["WSExpected"]
+    df["AnalyticalRSETInput"] = df["AnalyticalPreEvacMax"] + df["TravelTimeGeo"] + np.maximum.reduce([
+        df["QueueTimeDoor"], df["QueueTimeAisle"], df["QueueTimeWalkwayDir"]])
 
 
 # --------------------------------------------------------------------------
@@ -205,10 +368,32 @@ def add_derived_features(df: pd.DataFrame) -> list[str]:
 # --------------------------------------------------------------------------
 
 
-def candidate_features(df: pd.DataFrame, build: dict) -> tuple[list[str], dict]:
+def resolve_feature_set(build: dict, name: str | None) -> tuple[dict, list[str]]:
+    """Exclusions and protected features of the default or a named feature set.
+
+    A named set (build_training.yaml feature_sets) re-admits its `add`
+    features, which the default set excludes, and drops its `drop` features.
+    """
+    exclude = dict(build["features"]["exclude"])
+    protected = list(build["features"]["protected"])
+    if name is None:
+        return exclude, protected
+    sets = build.get("feature_sets") or {}
+    if name not in sets:
+        raise ValueError(f"Unknown feature set {name!r}; defined: {sorted(sets)}.")
+    spec = sets[name]
+    for feat in spec.get("add", []):
+        exclude.pop(feat, None)
+    for feat in spec.get("drop", []):
+        exclude[feat] = f"feature set {name}: not known before a simulation"
+    return exclude, list(spec.get("protected", protected))
+
+
+def candidate_features(df: pd.DataFrame, build: dict,
+                       exclude: dict | None = None) -> tuple[list[str], dict]:
     """YAML features present in the frame, minus exclusions, categoricals, constants."""
     report: dict = {"missing": [], "excluded": {}, "categorical": [], "constant": []}
-    exclude = build["features"]["exclude"]
+    exclude = build["features"]["exclude"] if exclude is None else exclude
     candidates = []
     for item in dv._iter_feature_defs(dv.FEATURE_SPEC):
         name = item["name"]
@@ -343,22 +528,34 @@ def main(argv=None) -> int:
     train_cfg = _load_yaml(TRAIN_RSET_YAML)
 
     names = args.campaigns.split(",") if args.campaigns else build["default_campaigns"]
-    tag = "+".join(names)
+    tag = "+".join(names) + (f"_{args.feature_set}" if args.feature_set else "")
+    exclude, protected = resolve_feature_set(build, args.feature_set)
+    logger.info("Feature set: %s", args.feature_set or "default")
     out_dir = REPO_ROOT / build["output_dir"] / tag
     logger.info("Campaigns %s -> %s", names, out_dir)
 
     # 1. Load and stack campaigns.
     variant_bounds = variant_bounds_from(campaign_cfg)
-    df = pd.concat(
-        [load_campaign(n, build["campaigns"][n], variant_bounds) for n in names],
-        ignore_index=True,
-    )
-    logger.info("Stacked: %d rows, %d scenario ids", len(df), df["Scenario"].nunique())
+    filter_on = build["scenario_filter"]["drop_flagged"] and not args.keep_flagged
+    frames, excluded = [], []
+    for n in names:
+        part, dropped = drop_flagged(load_campaign(n, build["campaigns"][n], variant_bounds),
+                                     n, build["campaigns"][n], filter_on)
+        frames.append(part)
+        excluded.append(dropped)
+    df = pd.concat(frames, ignore_index=True)
+    excluded = pd.concat(excluded, ignore_index=True)
+    # Scenario ids repeat across campaigns (both v3 and v4 start at 2000),
+    # so a scenario is the (Campaign, Scenario) pair.
+    logger.info("Stacked: %d rows, %d scenarios", len(df),
+                len(df[["Campaign", "Scenario"]].drop_duplicates()))
 
-    # Censored runs never enter training (02_Dataset.py marks them).
+    # Censored and locked runs never enter training (02_Dataset.py marks them).
     before = len(df)
+    n_lock = int(df["RunLock"].fillna(False).sum()) if "RunLock" in df.columns else 0
     df = df[df["RunValid"]].reset_index(drop=True)
-    logger.info("RunValid filter: %d -> %d rows", before, len(df))
+    logger.info("RunValid filter: %d -> %d rows (%d of them walkway locks)",
+                before, len(df), n_lock)
 
     # 2.-3. Derived features including the physical anchors.
     skipped = add_derived_features(df)
@@ -384,9 +581,9 @@ def main(argv=None) -> int:
     df = assign_splits(df, campaign_cfg["run"]["validation_wagon_counts"],
                        train_cfg["split"]["n_splits"], args.seed)
 
-    candidates, feat_report = candidate_features(df, build)
+    candidates, feat_report = candidate_features(df, build, exclude)
     features, pruned = prune_correlated(
-        df[df["Split"] == "cv"], candidates, build["features"]["protected"], args.corr_threshold
+        df[df["Split"] == "cv"], candidates, protected, args.corr_threshold
     )
 
     # 8. Oversampling as weights.
@@ -401,14 +598,18 @@ def main(argv=None) -> int:
         "script": SCRIPT,
         "seed": args.seed,
         "campaigns": names,
+        "feature_set": args.feature_set,
         "rows": int(len(frame)),
-        "scenarios": int(frame["Scenario"].nunique()),
+        "scenarios": int(len(frame[["Campaign", "Scenario"]].drop_duplicates())),
         "consists": int(frame["Group"].nunique()),
         "rows_cv": int((frame["Split"] == "cv").sum()),
         "rows_holdout": int((frame["Split"] == "holdout").sum()),
         "holdout_scenarios": sorted(frame.loc[frame["Split"] == "holdout", "Scenario"].unique().tolist()),
         "corr_threshold": args.corr_threshold,
         "oversample": bool((df["SampleWeight"] != 1.0).any()),
+        "scenario_filter": bool(filter_on),
+        "excluded_scenarios": {n: sorted(g["Scenario"].tolist())
+                               for n, g in excluded.groupby("Campaign")},
         "hard_filters": filter_report.to_dict(orient="records"),
         "validity_violations": int(len(violations)),
         "features": features,
@@ -424,6 +625,8 @@ def main(argv=None) -> int:
     # 9. Persist.
     out_dir.mkdir(parents=True, exist_ok=True)
     frame.to_parquet(out_dir / "training_frame.parquet", index=False)
+    # For EDA on the full unified dataset: anti-join on (Campaign, Scenario).
+    excluded.to_csv(out_dir / "excluded_scenarios.csv", index=False)
     with (out_dir / "build_report.yaml").open("w", encoding="utf-8") as fh:
         yaml.safe_dump(report, fh, allow_unicode=True, sort_keys=False)
     logger.info("Wrote %s (%d rows x %d features) and build_report.yaml",

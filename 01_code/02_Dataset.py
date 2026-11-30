@@ -52,7 +52,10 @@ profiles (occupant_profiles.yaml, evacuates: false). CountStuck is the
 remainder -- an occupant that should have evacuated and did not, which
 censors RSET from below. Such a run gets RunValid = False; it must not be
 averaged into a scenario silently, which is what a bare "did not
-complete: 2" in the summary would let happen.
+complete: 2" in the summary would let happen. A run that
+tools/check_campaign.py marked as a walkway lock (status lock in
+check_runs.csv) gets RunValid = False and RunLock = True as well: everyone
+evacuated, but RSET is inflated by a steering artefact.
 
 Status: extraction only. Derived features (kind: derived in
 features_train.yaml) are computed downstream in 03_Build_Training_Data.py,
@@ -68,6 +71,7 @@ import math
 import re
 import statistics
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import yaml
@@ -109,8 +113,67 @@ RATIO_GROUPS = {
 STATION_EXIT_NAMES = ("EXIT_AHEAD", "EXIT_BEHIND")
 
 
+#: Per-run table that tools/check_campaign.py writes into the campaign.
+CHECK_RUNS = "check_runs.csv"
+
+
 class DatasetError(RuntimeError):
     """Raised when a campaign cannot be turned into a dataset at all."""
+
+
+#: What read_flagged drops, recorded in the manifest so a dataset extracted
+#: under another rule is recognisable. "_lock_per_run": runs with status
+#: lock are dropped one by one (RunValid = False), not with their scenario.
+FLAG_RULE = "status_not_ok_lock_per_run"
+
+#: check_campaign statuses that invalidate only their own run. A lock is a
+#: steering artefact on the walkway that the solver resolved late
+#: (tools/check_campaign.find_lock): the scenario is valid, and its
+#: lock-free runs are exactly the target without the artefact. Dropping
+#: such scenarios whole would remove the narrow-walkway, long-queue
+#: configurations from the data (v8/2120 locked in 9 of 15 runs).
+RUN_LEVEL_STATUSES = ("lock",)
+
+
+def read_flagged(path: Path) -> dict[str, str]:
+    """Defective scenarios in check_runs.csv, with the reason.
+
+    The single definition of a flagged scenario, shared by this script and
+    03_Build_Training_Data.py: any run with a status other than ok (stuck,
+    max_time, no_outputs, failed, pending), except the statuses in
+    RUN_LEVEL_STATUSES, which read_locked_runs handles run by run. The whole
+    scenario is flagged -- the model learns the mean over its runs, and a
+    mean over a subset is not the same target.
+
+    Warnings (parked count, occupant count mismatch, RSET outlier) do not
+    flag a scenario; check_campaign itself treats them as non-disqualifying.
+    In campaigns v3/v4 every warning was an RSET outlier, i.e. one unlucky
+    run of an otherwise ordinary scenario, and those scenarios do not differ
+    from the rest in their inputs. Dropping them whole removed 74 of 597
+    scenarios and cut into the long right tail of RSET, the cases the model
+    matters most for. Warned runs therefore stay in the data.
+    """
+    runs = _read_csv(path)
+    total = Counter(r["Scenario"] for r in runs)
+    bad: dict[str, list[dict]] = {}
+    for r in runs:
+        if r.get("status") not in ("ok",) + RUN_LEVEL_STATUSES:
+            bad.setdefault(r["Scenario"], []).append(r)
+    out = {}
+    for scen, rows in sorted(bad.items()):
+        status = Counter(r["status"] for r in rows)
+        out[scen] = "; ".join(f"{st} {n}/{total[scen]}" for st, n in status.most_common())
+    return out
+
+
+def read_locked_runs(path: Path) -> set[tuple[str, str]]:
+    """(Scenario, Run) of the runs check_runs.csv invalidates one by one.
+
+    Shared with 03_Build_Training_Data.py, which uses it to refuse a dataset
+    extracted before these runs were marked.
+    """
+    return {(r["Scenario"], r["Run"]) for r in _read_csv(path)
+            if r.get("status") in RUN_LEVEL_STATUSES}
 
 
 # ----------------------------------------------------------------------
@@ -715,6 +778,12 @@ def build_parser():
                              "evakuacni krivka; vychozi "
                              f"{DEFAULT_CURVE_POINTS}, mereno jako "
                              "dostatecne proti Monte Carlo rozptylu")
+    parser.add_argument("--keep-flagged", action="store_true",
+                        help="zpracovat i scenare oznacene v check_runs.csv; "
+                             "jinak se jejich behy vubec nectou")
+    parser.add_argument("--jobs", type=int, default=8,
+                        help="kolik behu cist soubezne; cteni je vazane na "
+                             "disk, ne na CPU, proto vlakna")
     parser.add_argument("--profiles", type=Path, default=None,
                         help="occupant_profiles.yaml; urcuje, ktere profily "
                              "jsou parkovane a jak se skladaji Ratio*")
@@ -751,10 +820,42 @@ def main(argv=None) -> int:
         raise DatasetError(
             f"v {campaign} nejsou zadne behy; spustte campaign_runner.py")
 
+    # Scenarios that tools/check_campaign.py flagged are dropped whole by
+    # 03_Build anyway, so their runs are not even read -- a deadlocked run
+    # that hit max_time leaves a doors.csv long enough to take minutes.
+    flagged: dict[str, str] = {}
+    filter_applied = False
+    check_csv = campaign / CHECK_RUNS
+    if args.keep_flagged:
+        logger.info("--keep-flagged: zpracuji i oznacene scenare")
+    elif check_csv.is_file():
+        flagged = read_flagged(check_csv)
+        filter_applied = True
+        before = len(models)
+        models = [m for m in models if m.parent.parent.parent.name not in flagged]
+        logger.info("%s: %d oznacenych scenaru vynechano (%d -> %d behu); "
+                    "seznam v dataset_manifest.yaml", CHECK_RUNS, len(flagged),
+                    before, len(models))
+    else:
+        logger.warning("chybi %s - spustte tools/check_campaign.py; "
+                       "zpracuji vsechny behy", check_csv)
+    # Locked runs are kept in the dataset but marked invalid, whether or not
+    # flagged scenarios are filtered: the lock is an artefact of the run.
+    locked = read_locked_runs(check_csv) if check_csv.is_file() else set()
+    if locked:
+        logger.info("%s: %d zablokovanych behu ve %d scenarich dostane "
+                    "RunValid=False", CHECK_RUNS, len(locked),
+                    len({s for s, _ in locked}))
+
+    def work(model: Path) -> dict | None:
+        return extract_run(model, groups, parked_profiles, delays)
+
     rows, curves, door_rows, quantiles = [], [], [], []
     skipped = 0
-    for model in models:
-        row = extract_run(model, groups, parked_profiles, delays)
+    pool = ThreadPoolExecutor(max_workers=max(1, args.jobs))
+    for i, (model, row) in enumerate(zip(models, pool.map(work, models)), 1):
+        if i % 500 == 0 or i == len(models):
+            logger.info("  zpracovano %d/%d behu", i, len(models))
         if row is None:
             skipped += 1
             continue
@@ -765,6 +866,11 @@ def main(argv=None) -> int:
                            scen, row["Run"])
             skipped += 1
             continue
+        # Before the quantiles below: they carry RunValid into the curve
+        # targets, which must not average a locked run either.
+        row["RunLock"] = (scen, row["Run"]) in locked
+        if row["RunLock"]:
+            row["RunValid"] = False
         raw = row.pop("_curve")
         for t, exited, remaining in raw:
             curves.append({"Scenario": scen, "Run": row["Run"], "Time": t,
@@ -798,6 +904,8 @@ def main(argv=None) -> int:
         merged.update(row)
         rows.append(merged)
 
+    pool.shutdown()
+
     if not rows:
         raise DatasetError("zadny beh se nepodarilo zpracovat")
 
@@ -808,9 +916,15 @@ def main(argv=None) -> int:
                 logger.warning("scenar %s ma %d behu, ocekavano %d",
                                scen, n, args.n_runs)
     invalid = [r for r in rows if not r.get("RunValid", True)]
+    n_lock = sum(1 for r in rows if r.get("RunLock"))
     logger.info("zpracovano %d behu z %d scenaru (%d vynechano, %d "
-                "cenzorovanych zasekem)", len(rows), len(per_scenario),
-                skipped, len(invalid))
+                "cenzorovanych zasekem, %d zablokovanych)", len(rows),
+                len(per_scenario), skipped, len(invalid) - n_lock, n_lock)
+    missing = locked - {(r["Scenario"], r["Run"]) for r in rows}
+    if missing:
+        logger.warning("%d zablokovanych behu z %s v datasetu neni "
+                       "(scenar vyrazeny nebo beh nezpracovan)", len(missing),
+                       CHECK_RUNS)
 
     if args.dry_run:
         logger.info("dry-run: nic se nezapisuje")
@@ -857,7 +971,13 @@ def main(argv=None) -> int:
         "runs_per_scenario": {k: int(v) for k, v in
                               sorted(per_scenario.items())},
         "runs_skipped": int(skipped),
-        "runs_censored_by_stuck_occupants": int(len(invalid)),
+        # True only when check_runs.csv was read: the dataset then carries
+        # the outcome of the campaign check and 03_Build needs nothing else.
+        "scenario_filter_applied": filter_applied,
+        "scenario_filter_rule": FLAG_RULE,
+        "scenarios_skipped_flagged": flagged,
+        "runs_censored_by_stuck_occupants": int(len(invalid) - n_lock),
+        "runs_invalid_walkway_lock": int(n_lock),
         "seeds": sorted({int(r["seed"]) for r in rows
                          if math.isfinite(_num(str(r.get("seed", ""))))}),
         "feature_coverage": cov,

@@ -16,12 +16,24 @@ Every run model (`*/runs/rNN/*_rNN.txt`) gets one status:
                 RSET is censored, 02_Dataset.py marks RunValid = False
     max_time    the simulation ran into max_time -- a deadlock whatever the
                 occupant count says
+    lock        everyone evacuated, but the exits paused for at least
+                --lock-gap s because the occupant at the front of the
+                remaining crowd stood still (see find_lock): RSET is
+                inflated by a steering artefact, not by the scenario
 
 `stuck` is the "collision" that disqualifies a run: a jam the steering
 algorithm does not resolve, so a few occupants oscillate until max_time.
 It is decided exactly as 02_Dataset.py decides it, by importing its parsers:
 not completed minus the deliberately parked profiles (occupant_profiles.yaml,
 evacuates: false). A second definition here would drift from the dataset.
+
+`lock` is the same kind of jam that the steering does resolve, late. On a
+walkway narrower than two bodies a faster occupant draws level with a slower
+one and the pair, each pinned between a wall and the other, crawls at
+1-18 % of its speed for 21-42 min with free walkway ahead, while everyone
+behind waits (scenarios_test_lavka_I, trajectories of 2120 r05, 2157 r01
+and 2082 r05 from campaign v8). It needs no trajectories, so it also works
+on pruned campaigns.
 
 Warnings do not disqualify a run but are listed:
 
@@ -31,11 +43,16 @@ Warnings do not disqualify a run but are listed:
                           on how many occupants there are
     outlier               RSET far outside the other runs of its scenario
                           (robust z-score over median and MAD)
+    short lock            a lock between --lock-warn-gap and --lock-gap s
 
 A scenario where at least --scenario-threshold of the finished runs are
 stuck is a property of the configuration, not of the draw: v1 (2016, 2051)
 and v2 (2088) failed 30/30 and new seeds did not help. Such scenarios are
 proposed for --replace-scenarios, isolated stuck runs for --replace-runs.
+A `lock` run is always proposed for --replace-runs, however many runs of
+its scenario lock: the scenario is valid, and replacing it would remove
+exactly the narrow-walkway, long-queue configurations from the data (v8/2120
+locked in 9 of 15 runs; its lock-free runs agree within 6 %).
 Replacement must be generated where the campaign was generated, from the
 same commit -- not on the machine that only runs the solver.
 
@@ -77,7 +94,23 @@ REPORT = "check_runs.csv"
 #: feeds a warning -- the disqualifying test counts parked profiles directly.
 PARKED_PER_OOSPO = 2
 
-INVALID = ("stuck", "max_time", "no_outputs")
+#: Exit pause [s] from which a lock (find_lock) disqualifies the run, and
+#: from which it is at least reported. Measured with share 0.8 over v7
+#: (6000 runs) / v8 (3000 runs):
+#:   pause >=  60 s   19 % / 22 % of runs -- ordinary jitter of the exits
+#:   pause >= 120 s   2.3 % / 2.9 %, run RSET median +5.6 % / +2.9 %
+#:   pause >= 200 s   0.35 % / 0.67 %, 18 / 10 scenarios
+#:   pause >= 300 s   0.07 % / 0.47 %, run RSET median +26 % / +33 %
+#: From 120 s the median effect on the run, +3-6 %, is about the Monte
+#: Carlo spread of RSET (run CV 3-7 %); from 200 s single runs reach
+#: +15-25 % (v7/2088 r01, 2247 r05, 2394 r13) and up to +117 % (v8/2120 r05).
+LOCK_GAP_S = 200.0
+LOCK_WARN_GAP_S = 120.0
+#: Share of the pause the leader must have lost against free walking.
+#: Any value in 0.6-1.0 separates the bimodal distribution the same way.
+LOCK_SHARE = 0.8
+
+INVALID = ("stuck", "max_time", "no_outputs", "lock")
 TERMINAL = ("ok", "failed") + INVALID
 
 
@@ -91,7 +124,48 @@ class RunCheck:
     NotCompleted: int = -1
     CountParked: int = -1
     CountStuck: int = -1
+    LockGap: float = 0.0
+    LockAt: float = math.nan
     warnings: list[str] = field(default_factory=list)
+
+
+def find_lock(occ: dict, par: dict, min_gap: float,
+              share: float) -> tuple[float, float]:
+    """Longest exit pause caused by a stopped front, as (pause s, start s).
+
+    A pause is the time between two consecutive exits, longer than min_gap.
+    Its leader is the first occupant out after it: nobody of those still
+    inside was ahead. The pause is a lock when the leader lost at least
+    `share` x the pause against walking its own route at its drawn maxVel,
+    i.e. active time - distance / maxVel. An ordinary pause -- the last
+    group simply still walking towards a far exit -- has a leader that
+    walked freely and lost next to nothing.
+
+    Measured on v7 (6000 runs) and v8 (3000): the loss over the pause is
+    bimodal. For pauses over 200 s, 187 of 239 lie below 0.4 and 35 above
+    1.0. The three locks confirmed on trajectories score 1.4, 1.8 and 2.1;
+    long pauses whose leader walked freely (v7/2216 r03 and r11, 581 and
+    517 s) score 0.00-0.04. The leader's longest CONTINUOUS congestion is no
+    substitute: a pair that crawls in stop-go steps breaks it into short
+    episodes (v8/2082 r05: 0.31 of a confirmed 905 s lock).
+
+    Returns (0.0, nan) when there is no lock.
+    """
+    done = sorted((o["finish"], oid) for oid, o in occ.items()
+                  if o["completed"])
+    best = (0.0, math.nan)
+    for (t_prev, _), (t_next, oid) in zip(done, done[1:]):
+        pause = t_next - t_prev
+        if pause <= min_gap or pause <= best[0]:
+            continue
+        speed = (par.get(oid) or {}).get("speed", math.nan)
+        o = occ[oid]
+        if not speed > 0 or not math.isfinite(o["dist"]):
+            continue
+        active = o["finish"] - o["pre"]      # parse_occupants keeps pre = finish - active
+        if active - o["dist"] / speed >= share * pause:
+            best = (pause, t_prev)
+    return best
 
 
 def load_parked_profiles(path: Path) -> set[str]:
@@ -117,7 +191,10 @@ def runner_status(campaign: Path) -> dict[tuple[str, str], str]:
 
 
 def classify_run(model: Path, parked_profiles: set[str], max_time: float,
-                 runner: dict[tuple[str, str], str] | None = None) -> RunCheck:
+                 runner: dict[tuple[str, str], str] | None = None,
+                 lock_gap: float = LOCK_GAP_S,
+                 lock_warn_gap: float = LOCK_WARN_GAP_S,
+                 lock_share: float = LOCK_SHARE) -> RunCheck:
     """Status of one run from the files in its directory."""
     d = model.parent
     stem = model.stem
@@ -156,6 +233,14 @@ def classify_run(model: Path, parked_profiles: set[str], max_time: float,
         res.status = "stuck"
     if math.isfinite(max_time) and res.RSET >= max_time - 1.0:
         res.status = "max_time"
+    if res.status == "ok":
+        res.LockGap, res.LockAt = find_lock(occ, par, lock_warn_gap,
+                                            lock_share)
+        if res.LockGap >= lock_gap:
+            res.status = "lock"
+        elif res.LockGap > 0:
+            res.warnings.append(f"kratke zablokovani {res.LockGap:.0f} s "
+                                f"od {res.LockAt:.0f} s")
     return res
 
 
@@ -238,7 +323,8 @@ def summarize(checks: list[RunCheck], threshold: float,
     logger.info("BEHY: %d celkem, %d dokoncenych (%.1f %%), %d ceka",
                 total, done, 100 * done / total if total else 0,
                 status["pending"])
-    for s in ("ok", "stuck", "max_time", "no_outputs", "failed", "pending"):
+    for s in ("ok", "lock", "stuck", "max_time", "no_outputs", "failed",
+              "pending"):
         if status[s]:
             logger.info("  %-11s %6d", s, status[s])
 
@@ -257,21 +343,27 @@ def summarize(checks: list[RunCheck], threshold: float,
         logger.error("DISKVALIFIKOVANE A SELHANE BEHY: %d", len(bad))
         for c in bad[:30]:
             extra = (f"zaseklych {c.CountStuck}, RSET {c.RSET:.1f} s"
-                     if c.status in ("stuck", "max_time") else "")
+                     if c.status in ("stuck", "max_time") else
+                     f"odchody stoji {c.LockGap:.0f} s od {c.LockAt:.0f} s, "
+                     f"RSET {c.RSET:.1f} s" if c.status == "lock" else "")
             logger.error("  %s %s  %-10s %s", c.Scenario, c.Run, c.status,
                          extra)
         if len(bad) > 30:
             logger.error("  ... a dalsich %d", len(bad) - 30)
 
     # Replacement proposal. A scenario where most finished runs jam is a
-    # configuration fault; isolated jams are the draw.
+    # configuration fault; isolated jams are the draw. Locked runs are
+    # always replaced run by run (module docstring), so they neither count
+    # towards nor get swept into a scenario replacement.
     by_scen: dict[str, list[RunCheck]] = {}
     for c in checks:
         by_scen.setdefault(c.Scenario, []).append(c)
     scen_replace, run_replace = [], []
     for scen, runs in sorted(by_scen.items()):
         finished = [c for c in runs if c.status in TERMINAL]
-        broken = [c for c in finished if c.status != "ok"]
+        run_replace += [f"{c.Scenario}:{c.Run}" for c in finished
+                        if c.status == "lock"]
+        broken = [c for c in finished if c.status not in ("ok", "lock")]
         if not broken:
             continue
         if len(broken) >= threshold * len(finished) and len(finished) >= 5:
@@ -304,8 +396,10 @@ def summarize(checks: list[RunCheck], threshold: float,
     return 0
 
 
-def check_campaign(campaign: Path, config_dir: Path,
-                   outlier_z: float) -> list[RunCheck]:
+def check_campaign(campaign: Path, config_dir: Path, outlier_z: float,
+                   lock_gap: float = LOCK_GAP_S,
+                   lock_warn_gap: float = LOCK_WARN_GAP_S,
+                   lock_share: float = LOCK_SHARE) -> list[RunCheck]:
     models = discover_runs(campaign)
     if not models:
         raise FileNotFoundError(f"{campaign} neobsahuje zadne modely behu")
@@ -314,10 +408,13 @@ def check_campaign(campaign: Path, config_dir: Path,
     runner = runner_status(campaign)
     logger.info("kampan %s: %d behu, parkovane profily %s, max_time %g s",
                 campaign, len(models), sorted(parked), max_time)
+    logger.info("zablokovani: vyrazuje od %g s, varuje od %g s, ztrata "
+                "lidra >= %g x pauza", lock_gap, lock_warn_gap, lock_share)
 
     checks = []
     for i, model in enumerate(models, 1):
-        checks.append(classify_run(model, parked, max_time, runner))
+        checks.append(classify_run(model, parked, max_time, runner,
+                                   lock_gap, lock_warn_gap, lock_share))
         if i % 2000 == 0:
             logger.info("  prochazim %d/%d", i, len(models))
     check_scenario_level(checks, read_manifest(campaign), outlier_z)
@@ -335,6 +432,15 @@ def build_parser():
     parser.add_argument("--outlier-z", type=float, default=5.0,
                         help="robustni z-skore RSET, nad kterym se beh "
                              "oznaci jako odlehly (jen varovani)")
+    parser.add_argument("--lock-gap", type=float, default=LOCK_GAP_S,
+                        help="pauza v odchodech [s], od ktere zablokovani "
+                             "cela beh vyrazuje (stav lock)")
+    parser.add_argument("--lock-warn-gap", type=float, default=LOCK_WARN_GAP_S,
+                        help="pauza v odchodech [s], od ktere se zablokovani "
+                             "aspon hlasi (jen varovani)")
+    parser.add_argument("--lock-share", type=float, default=LOCK_SHARE,
+                        help="podil pauzy, ktery musel prvni odchazejici "
+                             "ztratit proti volne chuzi")
     return parser
 
 
@@ -345,7 +451,9 @@ def main(argv: list[str] | None = None) -> int:
     resolve_paths(args.config)   # fail early on a broken paths.yaml
 
     try:
-        checks = check_campaign(args.out_dir, CONFIG_DIR, args.outlier_z)
+        checks = check_campaign(args.out_dir, CONFIG_DIR, args.outlier_z,
+                                args.lock_gap, args.lock_warn_gap,
+                                args.lock_share)
     except FileNotFoundError as exc:
         logger.error("%s", exc)
         return 1

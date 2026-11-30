@@ -20,8 +20,33 @@ The manifest records, next to <model>.pth as <model>.yaml:
 Auto-commit is opt-in (--autocommit), never the default: a commit is an
 outward-facing act and it should be the operator's decision.
 
+Models from 04_Train_RSET.py come with a MODEL CARD (<target>_xgboost.yaml
+next to the weights). A model may be an ensemble of several .ubj members
+whose predictions are averaged, and its output may be a ratio to a column
+(target.normalized_by) rather than seconds. Neither is visible in a weight
+file, so a card is registered as a whole:
+
+  * --checkpoint may be the card itself, or any of its .ubj files -- the
+    card next to it is then found and used;
+  * every member listed on the card is copied (<name>_m<k>.ubj), after its
+    SHA-256 is checked against the card;
+  * the manifest carries the card's target (incl. normalized_by), the
+    prediction rule (mean of members, how to get seconds) and its training
+    provenance;
+  * --metrics, --features, --seed, --hyperparams and --dataset default to
+    what the card records; release gates are checked on the card's scenario
+    CV metrics, as in 04_Train_RSET.py (train_rset.yaml release_gates).
+
+Registering one member of an ensemble on its own is refused.
+
 Usage
 -----
+    python tools/register_model.py \
+        --checkpoint 04_results/train_rset/<run>/models/rset_xgboost.yaml \
+        --name rset-xgb-v0.1 \
+        --gates config/train_rset.yaml \
+        [--autocommit] [--tag]
+
     python tools/register_model.py \
         --checkpoint 02_model/checkpoints/rset_mlp_e187.pth \
         --name rset-mlp-v0.1 \
@@ -38,6 +63,7 @@ import argparse
 import hashlib
 import json
 import logging
+import re
 import shutil
 import subprocess
 import sys
@@ -49,6 +75,10 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RELEASE_DIR = REPO_ROOT / "02_model" / "release"
+BUILD_YAML = REPO_ROOT / "01_code" / "config" / "build_training.yaml"
+
+#: Member suffix of an ensemble weight file written by 04_Train_RSET.py.
+MEMBER_RE = re.compile(r"_m\d+$")
 
 # Formats the whitelist in .gitignore permits under 02_model/release.
 ALLOWED_WEIGHT_SUFFIXES = {".pth", ".ubj", ".txt"}
@@ -147,6 +177,68 @@ def _load_maybe_file(value: str | None) -> Any:
 
 
 # --------------------------------------------------------------------------
+# Model cards (04_Train_RSET.py)
+# --------------------------------------------------------------------------
+
+
+def resolve_card(checkpoint: Path) -> Path | None:
+    """The model card a checkpoint belongs to, or None for a bare weight file.
+
+    A card is <stem>.yaml next to the weights, where an ensemble member
+    <stem>_m<k>.ubj belongs to <stem>.yaml.
+    """
+    if checkpoint.suffix in {".yaml", ".yml"}:
+        return checkpoint
+    stem = MEMBER_RE.sub("", checkpoint.stem)
+    card = checkpoint.with_name(f"{stem}.yaml")
+    if card.is_file():
+        return card
+    if stem != checkpoint.stem:
+        raise RegistrationError(
+            f"{checkpoint.name} is one member of an ensemble and its card "
+            f"{card.name} is missing; a single member is not the model."
+        )
+    return None
+
+
+def load_card(path: Path) -> tuple[dict[str, Any], list[Path]]:
+    """Read a model card and verify that its member files are the ones it describes."""
+    if not path.is_file():
+        raise RegistrationError(f"Model card not found: {path}")
+    card = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    # Cards before the ensemble (2026-11-27) name one "file" with one hash.
+    files = card.get("files") or ([card["file"]] if card.get("file") else [])
+    if not files:
+        raise RegistrationError(f"{path.name} lists no weight files.")
+    hashes = card.get("sha256")
+    members = []
+    for name in files:
+        member = path.parent / name
+        if not member.is_file():
+            raise RegistrationError(f"{name}, listed in {path.name}, is missing.")
+        expected = hashes.get(name) if isinstance(hashes, dict) else hashes
+        if not expected:
+            raise RegistrationError(f"{path.name} carries no SHA-256 for {name}.")
+        if file_sha256(member) != expected:
+            raise RegistrationError(
+                f"{name} does not match the SHA-256 on {path.name}: the file "
+                "comes from another training run than the card."
+            )
+        members.append(member)
+    return card, members
+
+
+def card_dataset(card: dict[str, Any]) -> Path | None:
+    """Training frame of the dataset tag on the card, if it is on this machine."""
+    tag = (card.get("training") or {}).get("dataset")
+    if not tag or not BUILD_YAML.is_file():
+        return None
+    build = yaml.safe_load(BUILD_YAML.read_text(encoding="utf-8")) or {}
+    frame = REPO_ROOT / build.get("output_dir", "") / tag / "training_frame.parquet"
+    return frame if frame.is_file() else None
+
+
+# --------------------------------------------------------------------------
 # Registration
 # --------------------------------------------------------------------------
 
@@ -176,44 +268,59 @@ def register(
     seed: int | None,
     notes: str | None,
     force: bool = False,
-) -> tuple[Path, Path]:
-    """Copy the checkpoint into release/ and write its manifest.
+) -> tuple[list[Path], Path]:
+    """Copy the weights into release/ and write their manifest.
 
-    Returns (weight_path, manifest_path).
+    `checkpoint` is a bare weight file, or a model card (or one of its
+    weight files), in which case every member on the card is registered.
+    Returns (weight_paths, manifest_path).
     """
     checkpoint = Path(checkpoint)
     if not checkpoint.is_file():
         raise RegistrationError(f"Checkpoint not found: {checkpoint}")
-    if checkpoint.suffix not in ALLOWED_WEIGHT_SUFFIXES:
-        raise RegistrationError(
-            f"Suffix {checkpoint.suffix!r} is not whitelisted in .gitignore "
-            f"under 02_model/release (allowed: "
-            f"{sorted(ALLOWED_WEIGHT_SUFFIXES)}). Promoting it would produce a "
-            "file git silently ignores."
-        )
+    card_path = resolve_card(checkpoint)
+    card: dict[str, Any] | None = None
+    if card_path is not None:
+        card, sources = load_card(card_path)
+        logger.info("Model card %s: %d weight file(s), SHA-256 verified",
+                    card_path.name, len(sources))
+    else:
+        sources = [checkpoint]
+    for source in sources:
+        if source.suffix not in ALLOWED_WEIGHT_SUFFIXES:
+            raise RegistrationError(
+                f"Suffix {source.suffix!r} is not whitelisted in .gitignore "
+                f"under 02_model/release (allowed: "
+                f"{sorted(ALLOWED_WEIGHT_SUFFIXES)}). Promoting it would produce a "
+                "file git silently ignores."
+            )
 
     RELEASE_DIR.mkdir(parents=True, exist_ok=True)
-    weight_path = RELEASE_DIR / f"{name}{checkpoint.suffix}"
+    single = len(sources) == 1
+    weight_paths = [RELEASE_DIR / (f"{name}{s.suffix}" if single else f"{name}_m{k}{s.suffix}")
+                    for k, s in enumerate(sources)]
     manifest_path = RELEASE_DIR / f"{name}.yaml"
 
-    if weight_path.exists() and not force:
+    existing = [p.name for p in weight_paths + [manifest_path] if p.exists()]
+    if existing and not force:
         raise RegistrationError(
-            f"{weight_path.name} already exists. Releases are immutable -- "
+            f"{', '.join(existing)} already exist(s). Releases are immutable -- "
             "bump the version in --name, or pass --force if you really mean "
             "to overwrite it."
         )
 
-    size_mb = checkpoint.stat().st_size / 1e6
-    # CONTEXT.md 4.3: do not introduce Git LFS pre-emptively, introduce it
-    # when there is a reason. Warning at the stated threshold is that reason
-    # becoming visible.
-    if size_mb > 50:
-        logger.warning(
-            "%s is %.1f MB (> 50 MB). Consider Git LFS: "
-            'git lfs track "02_model/release/**/*.pth"',
-            checkpoint.name,
-            size_mb,
-        )
+    for source in sources:
+        size_mb = source.stat().st_size / 1e6
+        # CONTEXT.md 4.3: do not introduce Git LFS pre-emptively, introduce it
+        # when there is a reason. Warning at the stated threshold is that
+        # reason becoming visible.
+        if size_mb > 50:
+            logger.warning(
+                "%s is %.1f MB (> 50 MB). Consider Git LFS: "
+                'git lfs track "02_model/release/**/*.pth"',
+                source.name,
+                size_mb,
+            )
     n_releases = len(list(RELEASE_DIR.glob("*.yaml")))
     if n_releases >= 20:
         logger.warning(
@@ -221,16 +328,28 @@ def register(
             n_releases,
         )
 
+    if card is not None:
+        card_features = (card.get("input") or {}).get("features")
+        if features and card_features and list(features) != list(card_features):
+            raise RegistrationError(
+                "--features differs from the feature order on the model card; "
+                "the card is what the weights were trained with."
+            )
+        features = features or card_features
+        if seed is None:
+            seed = (card.get("training") or {}).get("train_seed")
+
+    source_ref = card_path or checkpoint
     manifest: dict[str, Any] = {
         "name": name,
         "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "weight_file": weight_path.name,
-        "weight_format": checkpoint.suffix.lstrip("."),
-        "weight_size_bytes": checkpoint.stat().st_size,
-        "weight_sha256": file_sha256(checkpoint),
-        "source_checkpoint": str(checkpoint.relative_to(REPO_ROOT))
-        if checkpoint.is_relative_to(REPO_ROOT)
-        else str(checkpoint),
+        "weight_files": [p.name for p in weight_paths],
+        "weight_format": sources[0].suffix.lstrip("."),
+        "weight_size_bytes": sum(s.stat().st_size for s in sources),
+        "weight_sha256": {p.name: file_sha256(s) for p, s in zip(weight_paths, sources)},
+        "source_checkpoint": str(source_ref.relative_to(REPO_ROOT))
+        if source_ref.is_relative_to(REPO_ROOT)
+        else str(source_ref),
         "code": git_provenance(),
         "seed": seed,
         "metrics_holdout": metrics,
@@ -244,6 +363,18 @@ def register(
             "customer-specific geometry (CONTEXT.md 5.1)."
         ),
     }
+    if card is not None:
+        target = card.get("target") or {}
+        # Without these two the weights would be applied wrongly: one member
+        # instead of the mean, or a ratio read as seconds.
+        manifest["normalized_by"] = target.get("normalized_by")
+        manifest["prediction"] = card.get("prediction")
+        manifest["model_card"] = {
+            "target": target,
+            "training": card.get("training"),
+            "metrics": card.get("metrics"),
+            "framework": card.get("framework"),
+        }
 
     if dataset is not None:
         dataset = Path(dataset)
@@ -269,13 +400,19 @@ def register(
             "be applied correctly at inference time."
         )
 
-    shutil.copy2(checkpoint, weight_path)
+    for source, weight_path in zip(sources, weight_paths):
+        shutil.copy2(source, weight_path)
     with manifest_path.open("w", encoding="utf-8", newline="\n") as fh:
         yaml.safe_dump(manifest, fh, sort_keys=False, allow_unicode=True)
 
-    logger.info("Registered %s", weight_path.relative_to(REPO_ROOT))
-    logger.info("Manifest   %s", manifest_path.relative_to(REPO_ROOT))
-    return weight_path, manifest_path
+    for weight_path in weight_paths:
+        logger.info("Registered %s", _rel(weight_path))
+    logger.info("Manifest   %s", _rel(manifest_path))
+    return weight_paths, manifest_path
+
+
+def _rel(path: Path) -> str:
+    return str(path.relative_to(REPO_ROOT)) if path.is_relative_to(REPO_ROOT) else str(path)
 
 
 def autocommit(paths: list[Path], message: str, tag: str | None = None) -> None:
@@ -299,11 +436,13 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument("--checkpoint", required=True, type=Path,
-                        help="Trained weights in 02_model/checkpoints.")
+                        help="Trained weights, or the model card (.yaml) of "
+                             "04_Train_RSET.py, which registers all its members.")
     parser.add_argument("--name", required=True,
                         help="Release name, e.g. rset-mlp-v0.1.")
-    parser.add_argument("--metrics", required=True,
-                        help="Held-out metrics: inline JSON or a .json file.")
+    parser.add_argument("--metrics", default=None,
+                        help="Held-out metrics: inline JSON or a .json file. "
+                             "Default with a model card: its scenario holdout metrics.")
     parser.add_argument("--hyperparams", default=None,
                         help="Hyperparameters: inline JSON, .json or .yaml.")
     parser.add_argument("--dataset", default=None, type=Path,
@@ -335,15 +474,45 @@ def main(argv: list[str] | None = None) -> int:
         format="%(levelname)-8s %(message)s",
     )
 
+    try:
+        card_path = (resolve_card(args.checkpoint) if args.checkpoint.is_file() else None)
+        card = load_card(card_path)[0] if card_path is not None else None
+    except RegistrationError as exc:
+        logger.error("%s", exc)
+        return 1
+
     metrics = _load_maybe_file(args.metrics)
     hyperparams = _load_maybe_file(args.hyperparams)
     features = _load_maybe_file(args.features)
+    dataset = args.dataset
+    gate_metrics = metrics
+    if card is not None:
+        card_metrics = card.get("metrics") or {}
+        if metrics is None:
+            metrics = card_metrics.get("scenario_holdout")
+        # release_gates are defined on the scenario CV (train_rset.yaml), the
+        # same numbers 04_Train_RSET.py checked them on.
+        gate_metrics = card_metrics.get("scenario_cv") or metrics
+        training = card.get("training") or {}
+        if hyperparams is None and training.get("hyperparams"):
+            hp_path = Path(training["hyperparams"])
+            if hp_path.is_file():
+                hyperparams = _load_maybe_file(str(hp_path))
+            else:
+                logger.warning("Hyperparameter file on the card not found here: %s", hp_path)
+        if dataset is None:
+            dataset = card_dataset(card)
+            if dataset is not None:
+                logger.info("Dataset from the card: %s", dataset)
+    if metrics is None:
+        logger.error("--metrics is required for a weight file without a model card.")
+        return 1
 
     gates = _load_maybe_file(args.gates) if args.gates else None
     if isinstance(gates, dict) and "release_gates" in gates:
         gates = gates["release_gates"]
     if gates:
-        failures = check_gates(metrics, gates)
+        failures = check_gates(gate_metrics, gates)
         if failures:
             logger.error("Release gates NOT met:")
             for failure in failures:
@@ -353,12 +522,12 @@ def main(argv: list[str] | None = None) -> int:
         logger.info("Release gates met.")
 
     try:
-        weight_path, manifest_path = register(
+        weight_paths, manifest_path = register(
             checkpoint=args.checkpoint,
             name=args.name,
             metrics=metrics,
             hyperparams=hyperparams,
-            dataset=args.dataset,
+            dataset=dataset,
             features=features,
             seed=args.seed,
             notes=args.notes,
@@ -370,23 +539,21 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.autocommit:
         dataset_hash = "unknown"
-        if args.dataset is not None:
+        if dataset is not None:
             with manifest_path.open(encoding="utf-8") as fh:
                 dataset_hash = (yaml.safe_load(fh)["dataset"] or {}).get(
                     "sha256", "unknown"
                 )[:12]
         metric_str = ", ".join(f"{k}={v}" for k, v in (metrics or {}).items())
         autocommit(
-            [weight_path, manifest_path],
+            [*weight_paths, manifest_path],
             message=f"model({args.name}): {metric_str} @ dataset {dataset_hash}",
             tag=args.tag,
         )
     else:
         logger.info(
-            "Not committed (--autocommit off). To version it:\n"
-            "  git add %s %s",
-            weight_path.relative_to(REPO_ROOT),
-            manifest_path.relative_to(REPO_ROOT),
+            "Not committed (--autocommit off). To version it:\n  git add %s",
+            " ".join(_rel(p) for p in [*weight_paths, manifest_path]),
         )
 
     return 0

@@ -7,9 +7,11 @@ named in build_training.yaml:
 
 tools/check_campaign.py looks at the solver outputs of one campaign; this
 looks at what 02_Dataset.py made of them, and across campaigns. Campaigns
-are loaded through 03_Build_Training_Data.load_campaign, so the checks see
-exactly the frame the training set is built from (premovement_fill for v1,
-PreEvacMin from the variant or the manifest).
+are loaded through 03_Build_Training_Data.load_campaign and drop_flagged,
+so the checks see exactly the frame the training set is built from
+(premovement_fill for v1, PreEvacMin from the variant or the manifest,
+scenarios flagged by check_campaign removed; --keep-flagged checks the
+whole campaign).
 
 Errors -- the data would enter training wrong, fix before 03_Build:
 
@@ -265,6 +267,9 @@ def build_parser():
     parser.add_argument("--campaigns", default=None,
                         help="kampane z build_training.yaml oddelene carkou "
                              "(napr. 'v3,v4'); vychozi default_campaigns")
+    parser.add_argument("--keep-flagged", action="store_true",
+                        help="nevyrazovat scenare oznacene check_campaign "
+                             "(jinak se kontroluje presne to, co pujde do 03_Build)")
     parser.add_argument("--scenario-threshold", type=float, default=0.5,
                         help="podil zaseknutych behu, od ktereho je to chyba scenare")
     parser.add_argument("--outlier-z", type=float, default=5.0,
@@ -285,8 +290,12 @@ def main(argv: list[str] | None = None) -> int:
     names = args.campaigns.split(",") if args.campaigns else build["default_campaigns"]
     variant_bounds = build_mod.variant_bounds_from(campaign_cfg)
 
-    frames = {n: build_mod.load_campaign(n, build["campaigns"][n], variant_bounds)
-              for n in names}
+    filter_on = build["scenario_filter"]["drop_flagged"] and not args.keep_flagged
+    frames = {}
+    for n in names:
+        spec = build["campaigns"][n]
+        frames[n], _ = build_mod.drop_flagged(
+            build_mod.load_campaign(n, spec, variant_bounds), n, spec, filter_on)
     issues = Issues()
     tables = []
     for name, df in frames.items():

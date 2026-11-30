@@ -46,6 +46,7 @@
 !requirements.txt
 !environment.yml
 !pyproject.toml
+!EvacSafe.bat
 
 # ------------------------------------------------------------
 # 5) Kod a konfigurace

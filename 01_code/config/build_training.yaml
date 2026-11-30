@@ -10,9 +10,13 @@
 # "v1+v2"). 03_data git neprochazi.
 output_dir: 03_data/03_training
 
+# campaign_dir = slozka kampane s behy (scenarios.csv, runs.csv,
+# check_runs.csv); cte ji pipeline.py, aby kroky 1-3 a export vedely, kam
+# sahnout. Nova kampan = nova polozka zde.
 campaigns:
   v1:
     dataset: 03_data/02_processed/unified_dataset.parquet
+    campaign_dir: 03_data/00_raw/scenarios
     # Kampan v1 parametry reakce v datasetu NEMA - byla jedna, konstantni
     # pro vsechny scenare. Hodnoty dle 05_docs/stav.md (kampan v1): vlastni
     # kalibrace modulu, ZADNA z Lovregliovych variant. Proto ji stav.md
@@ -26,6 +30,7 @@ campaigns:
       PreEvacCap: 120.0
   v2:
     dataset: 03_data/02_processed_v2/unified_dataset.parquet
+    campaign_dir: 03_data/00_raw/scenarios_v2
     # Parametry reakce jsou ve sloupcich datasetu; dolni mez truncace se
     # dopocita z campaign.yaml premovement.variants.<varianta> jako
     # min * PreEvacCap / max (generator posouval obe meze stejnym faktorem).
@@ -34,19 +39,92 @@ campaigns:
     # Jen pa_prompt truncovana na [p5; p95] po jitteru, seed 44, 400 scenaru.
     # PreEvacMin nese primo manifest.
     dataset: 03_data/02_processed_v3/unified_dataset.parquet
+    campaign_dir: 03_data/00_raw/scenarios_v3
+    check_runs: 03_data/00_raw/scenarios_v3/check_runs.csv
     premovement_fill: null
   v4:
     # Stejny rezim jako v3, seed 45, 200 scenaru. ID scenaru 2000-2199 se
     # s v3 prekryvaji; to nevadi - radek identifikuje (Campaign, Scenario)
     # a split jde podle skladby soupravy.
     dataset: 03_data/02_processed_v4/unified_dataset.parquet
+    campaign_dir: 03_data/00_raw/scenarios_v4
+    check_runs: 03_data/00_raw/scenarios_v4/check_runs.csv
+    premovement_fill: null
+  v5:
+    # ZAMERENA kampan (campaign.yaml focus v5_fronty), seed 46, 200 scenaru:
+    # lavka 0,70-0,90 m, LoadFactor 0,80-1,00, 9-16 vozu, 2x vaha
+    # seniors_dominant. Zahusti oblast, kde model v3+v4 podhodnocoval.
+    # Sama o sobe NENI reprezentativni - trenuje se jen spolu s v3+v4.
+    dataset: 03_data/02_processed_v5/unified_dataset.parquet
+    campaign_dir: 03_data/00_raw/scenarios_v5
+    check_runs: 03_data/00_raw/scenarios_v5/check_runs.csv
+    premovement_fill: null
+  v6:
+    # Prvni kampan po oprave lavky (2026-11-18, commity d8b9293 a c2b7a17):
+    # lavka od 0,80 m, profil na lavce, goto room jen vlastni vuz, sit 1 m
+    # mezi exity. Reprezentativni, bez zamereni: 400 scenaru x 15 behu,
+    # seed 47, rezim reakce jako v3 (pa_prompt, [p5; p95]). v1-v5 nesou
+    # artefakty lavky a do treninku nepatri (05_docs/stav.md).
+    # NAHRAZENA v7 (2026-11-19): goto room jen do vlastniho vozu zasekaval
+    # zadni vuz back_1 (0,49 % jeho behu). Necha se jako parove srovnani
+    # pro v7 - stejny seed, tedy stejne scenare i semena behu.
+    dataset: 03_data/02_processed_v6/unified_dataset.parquet
+    campaign_dir: 03_data/00_raw/scenarios_v6
+    check_runs: 03_data/00_raw/scenarios_v6/check_runs.csv
+    premovement_fill: null
+  v7:
+    # v6 s opravou zaseknuti back_1: vestibule_neighbour_gap 5,0 m
+    # (train_modules.yaml, overeno v scenarios_test_lavka_H). Jinak beze
+    # zmeny: 400 scenaru x 15 behu, seed 47, bez zamereni, reakce jako v3.
+    # Stejny seed jako v6 je zamerny - scenare i semena behu jsou shodne,
+    # takze hotove behy v6 jsou parove srovnani opravy.
+    dataset: 03_data/02_processed_v7/unified_dataset.parquet
+    campaign_dir: 03_data/00_raw/scenarios_v7
+    check_runs: 03_data/00_raw/scenarios_v7/check_runs.csv
+    premovement_fill: null
+  v8:
+    # ZAMERENA kampan (campaign.yaml focus v8_fronta_uzka_lavka), seed 48,
+    # 200 scenaru x 15 behu: lavka 0,80-0,95 m, LoadFactor 0,80-1,00, 11-16
+    # vozu. Zahusti slabe misto modelu v7 (fronta na lavce > 318 s pri
+    # lavce <= 0,937 m, 32 % podhodnoceno o > 10 %). Generator jako v7.
+    # Sama o sobe NENI reprezentativni - trenuje se jen spolu s v7.
+    dataset: 03_data/02_processed_v8/unified_dataset.parquet
+    campaign_dir: 03_data/00_raw/scenarios_v8
+    check_runs: 03_data/00_raw/scenarios_v8/check_runs.csv
     premovement_fill: null
 
-# Kampane bez prepinace --campaigns. Od v3 je hlavni cislo z v3+v4 (jeden
-# rezim reakce, 600 scenaru); v2 a v1 zustavaji pro srovnavaci experimenty.
+# Kampane bez prepinace --campaigns. Od 2026-11-22 v7+v8 (v8 zamerena, jen
+# spolu s v7). v1-v5 nesou artefakty lavky, v6 zaseknuti zadniho vozu; do
+# treninku nepatri, zustavaji jen pro srovnani (drive hlavni cislo z
+# v3+v4). Posledni polozka je zaroven vychozi kampan kroku 1-3 v
+# pipeline.py (EvacSafe.bat), tedy v8. Kroky 4-6 skonci chybou, dokud v8
+# neni zpracovana; samotnou v7 lze dal trenovat s --campaigns v7.
 # Na stroji, kde se trenuje, musi lezet zpracovane datasety vsech
 # vybranych kampani (03_data git neprochazi).
-default_campaigns: [v3, v4]
+default_campaigns: [v7, v8]
+
+# Vadne scenare (aspon jeden beh se stavem jinym nez ok v check_runs.csv:
+# stuck, max_time, no_outputs, failed, pending) se vyrazuji CELE - model se
+# uci prumer pres behy scenare (v1-v5 30, od v6 15) a prumer pres
+# podmnozinu je jiny cil. Varovani
+# (parkovani, pocet osob, odlehle RSET) scenar NEvyrazuji: ve v3/v4 slo vzdy
+# o jeden odlehly beh jinak beznych scenaru a jejich vyrazeni (74 z 597)
+# orezavalo pravy chvost RSET. Pravidlo je v 02_Dataset.read_flagged. Plati pro
+# kampane s polozkou check_runs (tabulka, kterou check_campaign zapise do
+# slozky kampane); chybi-li soubor, build skonci chybou. Jednorazove vypnout
+# prepinacem --keep-flagged. Vyrazene scenare jdou do build_report.yaml
+# a excluded_scenarios.csv.
+# VYJIMKA (2026-11-27): stav lock (zablokovani na lavce,
+# tools/check_campaign.find_lock) vyrazuje JEN SVUJ BEH, ne scenar.
+# 02_Dataset mu nastavi RunValid = False a RunLock = True, takze scenar se
+# uci z prumeru zbylych behu - to je cil bez artefaktu. Vyrazeni celeho
+# scenare by bralo prave uzke lavky s dlouhou frontou (v8/2120: 9 z 15
+# behu). Dataset z drivejska zablokovani neoznacuje; build ho pak odmitne
+# a je treba znovu krok 3.
+# POZOR: zaseky a odlehle behy jsou castejsi v rezimu s frontami, takze
+# filtr ubira prave tam, kde je model nejslabsi - pocty vyrazenych sledovat.
+scenario_filter:
+  drop_flagged: true
 
 features:
   # Kandidati = vsechny features z features_train.yaml, ktere v datasetu
@@ -55,6 +133,13 @@ features:
     TrainOffsetRatio: "vzorkovaci knoflik; do modelu patri az DistExitAhead / DistExitBehind (features_train.yaml)"
     LoadFactor: "cil vzorkovani; trenuje se na LoadFactorRealised (features_train.yaml)"
     CongestionPenalty: "odvozena z cile RSET - jen stratifikace, nikdy vstup"
+    DistGeoMax: "jen sada inputs (feature_sets); vychozi model ma statistiky behu"
+    DistGeoMean: "jen sada inputs (feature_sets); vychozi model ma statistiky behu"
+    CountOccWalkwayDir: "jen sada inputs (feature_sets); vychozi model ma statistiky behu"
+    QueueTimeWalkwayDir: "jen sada inputs (feature_sets); vychozi model ma statistiky behu"
+    WSExpected: "jen sada inputs (feature_sets); vychozi model ma statistiky behu"
+    TravelTimeGeo: "jen sada inputs (feature_sets); vychozi model ma statistiky behu"
+    AnalyticalRSETInput: "jen sada inputs (feature_sets); vychozi model ma statistiky behu"
   # Kategorialni features se nekoduji: rozdeleni reakce nesou spojite
   # PreEvacMu / PreEvacSigma / PreEvacCap a skladbu podily Ratio*. Nazvy
   # variant a mixu zustavaji jako metadata pro cteni vysledku po skupinach.
@@ -62,6 +147,26 @@ features:
   # NEPROREZAVAT (features_train.yaml) - pri korelacnim prorezavani se
   # drzi prednostne, ostatni features se proti nim vyrazuji.
   protected: [AnalyticalRSET, AnalyticalPreEvacMax, PreEvacmax, WSmin, DistWSmin]
+
+# Pojmenovane sady features (03_Build_Training_Data.py --feature-set).
+# Vystup jde do <tag>_<sada>, vychozi sada se nemeni.
+feature_sets:
+  # MODEL JEN ZE VSTUPU SCENARE (2026-11-27), pro webovou aplikaci.
+  # Vychozi model pouziva statistiky jednoho behu (Dist*, WS*, PreEvac*),
+  # ktere bez simulace nejsou zname - Dist* jsou usle vzdalenosti z
+  # vystupu. Tato sada je vyrazuje (drop) a misto nich zapina odhady ze
+  # vstupu (add, prebiji features.exclude). Kotva a normalizator cile je
+  # AnalyticalRSETInput. Cil zustava prumer scenare; kazdy beh scenare ma
+  # v teto sade stejne vstupy.
+  inputs:
+    add: [DistGeoMax, DistGeoMean, CountOccWalkwayDir, QueueTimeWalkwayDir,
+          WSExpected, TravelTimeGeo, AnalyticalRSETInput]
+    drop: [Distmean, Diststd, Distmin, Distmax, DistPreEvacmax, DistWSmin,
+           WSmin, WSmean, WSstd, WSmax,
+           PreEvacmin, PreEvacmean, PreEvacstd, PreEvacmax,
+           TravelTimeCritical, AnalyticalRSETWalk, AnalyticalRSET,
+           PreEvacRSETRatio, MobilityRatio, PreEvacDensImpact]
+    protected: [AnalyticalRSETInput, AnalyticalPreEvacMax]
 
 # Held-out: cele scenare s realnymi formacemi ICE3neo, viz campaign.yaml
 # run.validation_wagon_counts. POZOR: 16 vozu je horni mez rozsahu, takze

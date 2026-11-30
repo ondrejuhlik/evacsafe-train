@@ -21,6 +21,26 @@ target:
   # Per-run predikce + agregace na scenar (Approach B) prekonala
   # prímou per-scenario predikci.
   aggregation: per_run_then_aggregate
+  # Normalizace cile (experiment A, 2026-11-27). Je-li vyplnena, model se
+  # uci pomer cile k tomuto sloupci a predikce se jim nasobi zpet; metriky
+  # a brany zustavaji v sekundach. Duvod: stromovy model neumi predikovat
+  # mimo rozsah cilu z treninku. Drzene 16vozove soupravy z v8 s jednim
+  # exitem maji vic osob nez kterykoli trenovaci scenar (881-966 proti
+  # 872) a model v7+v8 je podhodnocuje (v8 16 vozu: bias -5,8 %, 5 z 28
+  # pod -10 %). Pomer skutecnost / AnalyticalRSET je pritom u 16 vozu
+  # 1,04-1,09 (median), uvnitr rozsahu treninku 0,82-1,51. Ctvercova
+  # chyba na pomeru vazi chyby relativne, jako brana MAPE.
+  # VYCHOZI od 2026-11-27. MERENO na v7+v8 s prumerem 5 seedu (sekce
+  # ensemble), seedy 42 a 43, proti treninku primo na RSET:
+  #   CV MAPE 3,46 / 3,55 proti 3,78 / 3,89 %, R2 0,985 proti 0,979
+  #   held-out MAPE 3,88 / 3,85 proti 4,22 / 4,21 %
+  #   v8 16 vozu: bias -1,2 proti -5,0 %, pod -10 %: 1 proti 3 z 28
+  #   TimeQ90 held-out MAPE 4,17 proti 5,2-5,3 %
+  # Rozdil je asi trojnasobek rozptylu mezi seedy. Cena: kratke soupravy
+  # (do 6 vozu) p90 chyby 9,0 proti 7,7 %, prevazne nadhodnoceni.
+  # Vysledky jdou do slozek s priponou _ratio. null = trenink primo na cil;
+  # jednorazove 04_Train_RSET.py --normalize-by none.
+  normalize_by: AnalyticalRSET
 
 sampling:
   # U soupravy bude kongesce dominantni rezim (uzke pruchody 1,1 m),
@@ -62,7 +82,16 @@ models:
     # je hessian pseudo-Huberu u velkych rezidui temer nulovy a vahy listu
     # exploduji. Robustnost k outlierum dava i MAE cil, ktery pouzil
     # publikovany tunelovy model (00_publikace/code/XGBoost_RSET.py:107).
-    objective: "reg:absoluteerror"
+    #
+    # MERENO 2026-11-16 na v3+v4 (587 scenaru, stejne foldy): MAE cil uci
+    # MEDIAN behu, cilem je ale PRUMER pres behy (features_train.yaml).
+    # Dlouhe scenare maji pravy chvost (behy uvizle ve fronte), median je
+    # tam pod prumerem a model systematicky podhodnocoval: v nejdelsi
+    # petine o 70 s, 22 % scenaru o vic nez 10 %. Ctvercova chyba: -11 s
+    # a 11 %, R2 CV 0,946 -> 0,957, cenou MAPE 4,9 -> 5,3 % a bias +12 s
+    # (nadhodnoceni, bezpecny smer). "Odlehle" behy jsou realne fronty,
+    # ktere prumer tvori - robustnost k nim tu neni zadouci.
+    objective: "reg:squarederror"
     n_estimators: 2000
     learning_rate: 0.03
     max_depth: 8
@@ -86,13 +115,40 @@ models:
     bagging_fraction: 0.8
     bagging_freq: 5
 
+# Stabilizace treninku XGBoost (2026-11-27). MERENO na v7+v8, model
+# pomeru, seedy 42/43/44: CV MAPE 3,58 / 3,56 / 3,93 %, held-out 3,86 /
+# 4,16 / 4,38 %. Rozptyl mezi seedy byl tak velky jako rozdily mezi
+# porovnavanymi variantami. Zdroj je early stopping na 15 % souprav (asi
+# 24): nejlepsi iterace 121-1699 mezi foldy, finalni model seedu 44 mel
+# 98 stromu.
+ensemble:
+  # Kazdy model (ve foldu i finalni) je prumer n_seeds modelu s ruznym
+  # seedem; kazdy ma vlastni vnitrni split pro early stopping, takze se
+  # prumeruje i jeho sum. 1 = jeden model jako drive. Jednorazove
+  # prepinac 04_Train_RSET.py --ensemble.
+  n_seeds: 5
+  # Pocet stromu finalniho modelu:
+  #   cv_median      median nejlepsich iteraci vsech modelu z foldu; finalni
+  #                  model se uci na VSECH CV radcich bez early stoppingu
+  #   early_stopping puvodni chovani - vlastni early stopping, uci se jen na
+  #                  85 % CV radku
+  final_trees: cv_median
+
 optuna:
   enabled: false                       # volitelne ladeni
   n_trials: 100
   storage: null                        # trials patri do checkpoints/ (ignorovano)
 
 # Prahove metriky pro promoci checkpoints/ -> release/ (--autocommit).
+# Na scenarich v CV, cil rset. Nazev = metrika + _min / _max (cte je
+# 04_Train_RSET.py, 08_Diagnostics.py i tools/register_model.py).
+#
+# mae_max 12 s ZRUSENO 2026-11-16 (rozhodnuti uzivatele): smerodatna chyba
+# prumeru 30 behu je sama ~11 s (median v3+v4), takze prah chtel chybu na
+# urovni sumu simulace. Nahrazen podilem nebezpecne podhodnocenych
+# scenaru - u bezpecnostni aplikace rozhoduje smer chyby, ne jeji velikost.
 release_gates:
   r2_min: 0.97
-  mae_max: 12.0                        # [s]
-  mape_max: 4.0                        # [%]
+  mape_pct_max: 4.0                    # [%]
+  # Podil scenaru, u nichz model podhodnoti RSET o vic nez 10 % [%].
+  under10_pct_max: 5.0

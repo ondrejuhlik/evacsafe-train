@@ -691,7 +691,19 @@ derived_physics:
     kind: derived
     formula: "CountOccPerWagonMax / (specific_flow * WidthAisle)"
     note: "Frontovy cas v pruchodu vozu - druhy kandidat na hrdlo."
-  - name: EgressStepTime
+  - name: QueueTimeWalkway
+    unit: "s"
+    kind: derived
+    formula: "CountOcc / (specific_flow * WidthWalkway * max(CountExitsAvailable, 1))"
+    source: "SFPE hydraulicky model - N / (Fs * W_eff), W_eff = lavka x smery k exitum"
+    note: >
+      Frontovy cas na lavce podel vlaku - treti kandidat na hrdlo. Vsichni
+      cestujici odchazeji po lavce k dostupnym exitum; se dvema exity se
+      proud deli do dvou smeru (rovnomerne deleni je zjednoduseni). Pridano
+      2026-11-16: model selhaval prave pri uzke lavce (WidthWalkway <=
+      0,78 m: 44 % scenaru podhodnoceno o > 10 %). MERENO na v3+v4:
+      Spearman s RSET 0,72 proti 0,15 u QueueTimeDoor - lavka je u soupravy
+      vazajici hrdlo, dvere ne.
     unit: "s"
     kind: derived
     formula: "step_time_model(StepDrop, RatioPRM, EgressMode)"
@@ -720,9 +732,13 @@ derived_physics:
     kind: derived
     formula: >
       PreEvacmax + DistWSmin / WSmin
-      + max(QueueTimeDoor, QueueTimeAisle) + EgressStepTime
+      + max(QueueTimeDoor, QueueTimeAisle, QueueTimeWalkway) + EgressStepTime
     source: "rovnice 1 rozsirena hydraulickym frontovym clenem (SFPE)"
     note: >
+      QueueTimeWalkway v max() od 2026-11-16. MERENO na v3+v4 (587
+      scenaru): Spearman kotvy s RSET 0,83 -> 0,93, model na drzenych
+      soupravach MAE 44,7 -> 40,6 s. Bez lavky kotva hrdlo, ktere u
+      soupravy rozhoduje, vubec neznala.
       HLAVNI FYZIKALNI KOTVA vlakove varianty. max() misto sumy zamerne:
       hrdla se v case prekryvaji, vazajici je to uzsi - scitani by
       systematicky nadhodnocovalo. ROZHODNUTI K OVERENI: porovnat
@@ -787,6 +803,62 @@ derived_physics:
       stratifikacni promenna pro oversampling (train_rset.yaml) a
       k identifikaci znameho failure modu (v tunelu > 200 s = 0,5 %
       dat, MAE 57 s, prevazuji podhodnoceni).
+
+  # ---- VSTUPY BEZ SIMULACE (sada "inputs", 2026-11-27) ------
+  # Dist*, WS*, PreEvac* a AnalyticalRSET jsou statistiky JEDNOHO BEHU;
+  # Dist* dokonce usle vzdalenosti z VYSTUPU simulace (02_Dataset,
+  # deviations). Aplikace je bez simulace nezna. Tyto features je
+  # nahrazuji odhady jen ze vstupu scenare. Do vychozi sady nepatri
+  # (build_training.yaml features.exclude), zapina je --feature-set inputs.
+  - name: DistGeoMax
+    unit: "m"
+    kind: derived
+    formula: "max pres delku soupravy z |x - nejblizsi DOSTUPNY exit|"
+    note: >
+      Geometricka vzdalenost podel lavky od nejvzdalenejsiho mista
+      soupravy k nejblizsimu dostupnemu exitu. Poloha exitu z
+      DistExitAhead / DistExitBehind, sirka apertury a cesta uvnitr vozu
+      se zanedbava.
+  - name: DistGeoMean
+    unit: "m"
+    kind: derived
+    formula: "prumer pres delku soupravy z |x - nejblizsi DOSTUPNY exit|"
+  - name: CountOccWalkwayDir
+    unit: "persons"
+    kind: derived
+    formula: "CountOcc * podil delky soupravy v povodi vytizenejsiho exitu"
+    note: >
+      Osoby ve vytizenejsim smeru lavky pri volbe blizsiho exitu
+      (profile_on_walkway) a rovnomernem obsazeni. MERENO na v7+v8:
+      QueueTimeWalkway deli proud napul, ale u 57 ze 426 scenaru se dvema
+      exity jdou vsichni jednim smerem a chyba kotvy roste z -2,4 na
+      -9,4 %. RSET na osobu v tomto smeru je ~1,9 s u 14-15 i 16 vozu.
+  - name: QueueTimeWalkwayDir
+    unit: "s"
+    kind: derived
+    formula: "CountOccWalkwayDir / (specific_flow * WidthWalkway)"
+    source: "SFPE hydraulicky model, proud podle povodi exitu"
+  - name: WSExpected
+    unit: "m/s"
+    kind: derived
+    formula: "RatioChildren * v_deti + RatioElderly * v_seniori + zbytek * v_dospeli"
+    source: "stredni rychlosti profilu z occupant_profiles.yaml"
+    note: "Ocekavana stredni rychlost ze skladby; truncace rozdeleni se zanedbava."
+  - name: TravelTimeGeo
+    unit: "s"
+    kind: derived
+    formula: "DistGeoMax / WSExpected"
+  - name: AnalyticalRSETInput
+    unit: "s"
+    kind: derived
+    formula: >
+      AnalyticalPreEvacMax + TravelTimeGeo
+      + max(QueueTimeDoor, QueueTimeAisle, QueueTimeWalkwayDir)
+    source: "rovnice 1 rozsirena frontovym clenem, jen ze vstupu scenare"
+    note: >
+      Kotva sady "inputs": obdoba AnalyticalRSET, kterou lze spocitat
+      pred simulaci. Normalizator cile (04_Train_RSET.py --normalize-by).
+      NEPROREZAVAT.
 
 # ============================================================
 # H) TUNELOVE FEATURES, KTERE ZAMERNE VYPADAVAJI
@@ -879,6 +951,10 @@ targets:
       variante reakce - rychle (pa_prompt, pa_standard) 1,7-1,9 %, pomale
       (tunnel_alarm, ship_alarm, late_announcement) 3,4-3,6 %. Puvodnich
       1,7 % bylo merenych na dvou scenarich.
+      TODO pro v6: hodnota plati pro stary generator a 30 behu. v6 ma
+      opraveny generator lavky a 15 behu; po kampani podlahu zmerit znovu
+      z tools/check_dataset.py (mc_se_pct, median). Orientacne: scenar
+      2031 s opravenym generatorem ma pri 10 bezich SE 0,4-0,8 %.
 
   # Nejstabilnejsi bod krivky, veden jako PRUVODNI diagnostika, ne misto
   # RSET. Kdyz model trefi t(90 %) a mine RSET, chyba je v opozdilci, ne
