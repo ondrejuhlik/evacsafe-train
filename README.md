@@ -64,6 +64,36 @@ minimální verzi (`>=`), protože na stroji ještě nejsou; zafixovat po první
 
 ## Spuštění pipeline
 
+### Nová kampaň bez úprav souborů
+
+Standardní (reprezentativní) kampaň, tedy bez zaměření (`focus: null`),
+se zakládá jedním příkazem. Nic se ručně neupravuje:
+
+```bat
+EvacSafe.bat new                          :: další vN, 400 scénářů, nový seed, jen krok 1
+EvacSafe.bat new --scenarios 600 --run    :: rovnou i simulace a kontrola (kroky 2-3)
+EvacSafe.bat simulate v9                  :: krok 2 později / po přerušení
+EvacSafe.bat check v9                     :: krok 3
+```
+
+V menu (dvojklik na `EvacSafe.bat`) je to volba `n`. Příkaz:
+
+- vezme další volné jméno (`v9`, `v10` …) a seed o 1 vyšší než dosud nejvyšší,
+- zapíše do složky kampaně `03_data/00_raw/scenarios_vN/campaign.yaml`, tedy
+  kopii `config/campaign.yaml` se změněným seedem a počtem scénářů a
+  s `focus: null`. Sdílený `config/campaign.yaml` zůstane beze změny a krok
+  `define` pro tuto kampaň čte její kopii,
+- připíše kampaň do `campaigns` v `config/build_training.yaml`,
+- vygeneruje scénáře (krok 1).
+
+Menu u kroků 1–3 a exportu nabízí jako výchozí nejnovější kampaň. Ruční
+zásah zbývá jen pro trénink: kampaň přidat do `default_campaigns`, nebo
+sadu zadat při spuštění (`EvacSafe.bat train v7,v9`). Zaměřená kampaň
+(oversampling podoblasti) se dál nastavuje ručně: blok `focus`
+v `config/campaign.yaml`, položka v `build_training.yaml`, pak `define`.
+
+### Jednotlivé skripty
+
 Skripty se spouští v pořadí. Všechny přijímají `--help`, `--log-level`,
 `--log-file`, `--seed` a `--dry-run`.
 

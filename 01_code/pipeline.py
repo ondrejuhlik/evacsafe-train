@@ -3,6 +3,8 @@
 Started without arguments (or by EvacSafe.bat) it shows what is present on
 this machine and a menu of the six steps:
 
+    n  new        register a new standard campaign      (this file)
+                  and sample its scenarios              01_Simulace.py
     1  define     sample scenarios of a campaign       01_Simulace.py
     2  simulate   run the Monte Carlo runs              campaign_runner.py
                                                         (+ tools/prune_outputs.py)
@@ -21,6 +23,8 @@ one campaign into a single zip, `import` unpacks it on the other machine:
 
     python 01_code/pipeline.py                  interactive menu
     python 01_code/pipeline.py status
+    python 01_code/pipeline.py new              next vN, 400 scenarios, no focus
+    python 01_code/pipeline.py new --scenarios 600 --run --jobs 5
     python 01_code/pipeline.py check v4
     python 01_code/pipeline.py export v4
     python 01_code/pipeline.py import 03_data/transfer/v4.zip
@@ -30,13 +34,18 @@ one campaign into a single zip, `import` unpacks it on the other machine:
 Nothing is computed here: every step starts the pipeline script named
 above as a subprocess, with a log file in 04_results/logs/, and stops at
 the first one that fails. Campaign folders come from build_training.yaml
-(campaign_dir, dataset), so a new campaign is added there first.
+(campaign_dir, dataset). `new` adds the entry itself and writes the
+campaign's own copy of campaign.yaml into its folder (new seed, focus
+null), so a standard campaign needs no file to be edited by hand. A
+focused campaign is still set up by hand: focus block in campaign.yaml,
+entry in build_training.yaml, then `define`.
 """
 from __future__ import annotations
 
 import argparse
 import csv
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -53,6 +62,18 @@ CAMPAIGN_YAML = CODE_DIR / "config" / "campaign.yaml"
 LOG_DIR = REPO_ROOT / "04_results" / "logs"
 TRANSFER_DIR = REPO_ROOT / "03_data" / "transfer"
 
+#: Name of the campaign's own copy of campaign.yaml, in its campaign_dir.
+#: `define` prefers it to the shared file, so the shared file never has to
+#: be edited for a standard campaign.
+CAMPAIGN_COPY = "campaign.yaml"
+
+#: Scenarios of a new standard campaign unless --scenarios says otherwise;
+#: v6 and v7, the representative campaigns, had 400.
+NEW_SCENARIOS = 400
+
+#: Campaign names `new` can number: v<integer>.
+CAMPAIGN_NAME = re.compile(r"v(\d+)$")
+
 #: Files of a campaign folder that steps 4-6 read, next to the processed
 #: dataset. The run outputs themselves stay where they were simulated.
 CAMPAIGN_FILES = ("scenarios.csv", "runs.csv", "check_runs.csv")
@@ -65,6 +86,8 @@ IMPORT_ROOTS = ("03_data",)
 CHECK_PENDING = 2
 
 STEPS = [
+    ("n", "new", "Nova standardni kampan (bez zamereni) a jeji scenare",
+     "stroj se simulacemi"),
     ("1", "define", "Definovat scenare", "jedna kampan, stroj se simulacemi"),
     ("2", "simulate", "Spustit simulace", "jedna kampan, stroj se simulacemi"),
     ("3", "check", "Zkontrolovat simulace, vyradit vadne, zpracovat dataset",
@@ -190,12 +213,22 @@ def run(step: str, label: str, script: str, *args, ok_codes=(0,)) -> int:
     return code
 
 
+def campaign_config(raw: Path) -> Path:
+    """campaign.yaml that defines a campaign: its own copy, else the shared one."""
+    own = raw / CAMPAIGN_COPY
+    return own if own.is_file() else CAMPAIGN_YAML
+
+
 def step_define(build: dict, name: str, assume_yes: bool) -> None:
     raw, _ = campaign_paths(build, name)
-    cfg = yaml.safe_load(CAMPAIGN_YAML.read_text(encoding="utf-8"))["run"]
+    config = campaign_config(raw)
+    full = yaml.safe_load(config.read_text(encoding="utf-8"))
+    cfg, focus = full["run"], full.get("focus")
     print(f"Kampan {name} -> {raw}")
-    print(f"campaign.yaml: seed {cfg['seed']}, {cfg['n_scenarios']} scenaru x "
-          f"{cfg['runs_per_scenario']} behu. Zmenit v {CAMPAIGN_YAML}.")
+    print(f"{config}: seed {cfg['seed']}, {cfg['n_scenarios']} scenaru x "
+          f"{cfg['runs_per_scenario']} behu, "
+          + (f"ZAMERENA ({focus.get('name', 'focus')})" if focus
+             else "standardni (bez zamereni)") + ".")
     if (raw / "scenarios.csv").is_file():
         # Regenerating would silently replace scenarios that may already
         # have been simulated.
@@ -205,7 +238,114 @@ def step_define(build: dict, name: str, assume_yes: bool) -> None:
                          "01_Simulace.py --replace-scenarios.")
     if not assume_yes and not confirm("Vygenerovat scenare s temito parametry?"):
         return
-    run("1_define", name, "01_Simulace.py", "--out-dir", raw)
+    run("1_define", name, "01_Simulace.py", "--out-dir", raw, "--campaign", config)
+
+
+def next_campaign(build: dict) -> tuple[str, int]:
+    """Name and seed of the next campaign: v<N+1> and a seed never used.
+
+    Seeds are taken from the shared campaign.yaml and from every campaign's
+    own copy; the campaigns before `new` kept the convention seed = 40 + N
+    (v5 46, v7 47, v8 48), which is honoured as a lower bound too, so the
+    seed of an older campaign whose copy does not exist is not reused.
+    """
+    numbers = [int(m.group(1)) for n in build["campaigns"]
+               if (m := CAMPAIGN_NAME.match(n))]
+    number = max(numbers, default=0) + 1
+    seeds = [40 + n for n in numbers]
+    configs = [CAMPAIGN_YAML] + [REPO_ROOT / spec["campaign_dir"] / CAMPAIGN_COPY
+                                 for spec in build["campaigns"].values()
+                                 if spec.get("campaign_dir")]
+    for path in configs:
+        if path.is_file():
+            run_cfg = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("run") or {}
+            if "seed" in run_cfg:
+                seeds.append(int(run_cfg["seed"]))
+    return f"v{number}", max(seeds, default=0) + 1
+
+
+def register_campaign(name: str, note: str) -> None:
+    """Append a campaign entry to build_training.yaml, keeping its comments.
+
+    The entry goes after the last campaign, before the comment block of
+    default_campaigns. The file is parsed again afterwards and restored
+    when the result is not what was meant.
+    """
+    original = BUILD_YAML.read_bytes()
+    newline = "\r\n" if b"\r\n" in original else "\n"
+    lines = original.decode("utf-8").splitlines()
+    anchor = next((i for i, line in enumerate(lines)
+                   if line.startswith("default_campaigns:")), None)
+    if anchor is None:
+        raise SystemExit(f"{BUILD_YAML}: chybi radek default_campaigns.")
+    while anchor > 0 and (lines[anchor - 1].startswith("#") or not lines[anchor - 1].strip()):
+        anchor -= 1
+    entry = [f"  {name}:",
+             f"    # {note}",
+             f"    dataset: 03_data/02_processed_{name}/unified_dataset.parquet",
+             f"    campaign_dir: 03_data/00_raw/scenarios_{name}",
+             f"    check_runs: 03_data/00_raw/scenarios_{name}/check_runs.csv",
+             "    premovement_fill: null"]
+    lines[anchor:anchor] = entry
+    BUILD_YAML.write_bytes((newline.join(lines) + newline).encode("utf-8"))
+    try:
+        spec = load_build()["campaigns"][name]
+        ok = spec["campaign_dir"] == f"03_data/00_raw/scenarios_{name}"
+    except Exception:  # noqa: BLE001 - any parse failure means restore
+        ok = False
+    if not ok:
+        BUILD_YAML.write_bytes(original)
+        raise SystemExit(f"Zapis kampane {name} do {BUILD_YAML} se nepovedl; "
+                         "soubor je vraceny do puvodniho stavu.")
+
+
+def step_new(build: dict, n_scenarios: int, seed: int | None, assume_yes: bool,
+             simulate: bool = False, jobs: int | None = None) -> str:
+    """Register the next standard campaign and sample its scenarios.
+
+    Standard means the shared campaign.yaml as it is, with focus null (no
+    oversampling of a sub-region), a new seed and n_scenarios. The copy
+    written into the campaign folder records exactly what was sampled.
+    """
+    name, auto_seed = next_campaign(build)
+    seed = auto_seed if seed is None else seed
+    cfg = yaml.safe_load(CAMPAIGN_YAML.read_text(encoding="utf-8"))
+    cfg["run"]["seed"] = seed
+    cfg["run"]["n_scenarios"] = n_scenarios
+    cfg["focus"] = None
+    raw = REPO_ROOT / "03_data" / "00_raw" / f"scenarios_{name}"
+    print(f"Nova kampan {name}: {n_scenarios} scenaru x "
+          f"{cfg['run']['runs_per_scenario']} behu, seed {seed}, bez zamereni.")
+    print(f"  slozka:  {raw}")
+    print(f"  ostatni nastaveni ze {CAMPAIGN_YAML}")
+    if raw.exists() and any(raw.iterdir()):
+        raise SystemExit(f"{raw} uz existuje a neni prazdna; nic se nezmenilo.")
+    if not assume_yes and not confirm(f"Zalozit kampan {name} a vygenerovat scenare?"):
+        return name
+    raw.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    header = (f"# Konfigurace kampane {name}, zapsana pipeline.py new {stamp}.\n"
+              f"# Kopie config/campaign.yaml s run.seed {seed}, run.n_scenarios "
+              f"{n_scenarios} a focus null.\n"
+              "# Krok define cte tento soubor misto sdileneho; needitovat po "
+              "vygenerovani scenaru.\n")
+    (raw / CAMPAIGN_COPY).write_text(
+        header + yaml.safe_dump(cfg, sort_keys=False, allow_unicode=False),
+        encoding="utf-8")
+    register_campaign(name, f"STANDARDNI kampan (pipeline.py new {stamp}): seed {seed}, "
+                            f"{n_scenarios} scenaru, focus null; nastaveni v "
+                            f"campaign_dir/{CAMPAIGN_COPY}.")
+    build = load_build()
+    step_define(build, name, assume_yes=True)
+    if simulate:
+        step_simulate(build, name, jobs, prune=False)
+        step_check(build, name)
+    else:
+        print(f"\nDalsi kroky: 2 (simulate) a 3 (check) pro kampan {name}, "
+              f"nebo EvacSafe.bat simulate {name}")
+    print(f"Pro trenink s ni upravte default_campaigns v {BUILD_YAML} "
+          f"nebo zadejte sadu kampani rucne (napr. v7,{name}).")
+    return name
 
 
 def step_simulate(build: dict, name: str, jobs: int | None, prune: bool) -> None:
@@ -373,7 +513,8 @@ def confirm(prompt: str) -> bool:
 
 
 def ask_campaign(build: dict) -> str:
-    return ask("Kampan", build["default_campaigns"][-1])
+    # Steps 1-3 and export work on one campaign, usually the newest one.
+    return ask("Kampan", list(build["campaigns"])[-1])
 
 
 def ask_campaigns(build: dict) -> list[str]:
@@ -391,7 +532,12 @@ def menu() -> int:
         if choice in ("q", ""):
             return 0
         try:
-            if choice == "1":
+            if choice == "n":
+                name, _ = next_campaign(build)
+                n = ask(f"Pocet scenaru kampane {name}", str(NEW_SCENARIOS))
+                go = confirm("Po vygenerovani hned spustit simulace a kontrolu (kroky 2-3)?")
+                step_new(build, int(n), None, assume_yes=False, simulate=go)
+            elif choice == "1":
                 step_define(build, ask_campaign(build), assume_yes=False)
             elif choice == "2":
                 name = ask_campaign(build)
@@ -431,6 +577,16 @@ def build_parser() -> argparse.ArgumentParser:
         epilog="Bez argumentu se otevre menu.")
     sub = parser.add_subparsers(dest="step")
     sub.add_parser("status", help="co je na tomto stroji")
+    p = sub.add_parser("new", help="nova standardni kampan (bez zamereni) + krok 1")
+    p.add_argument("--scenarios", type=int, default=NEW_SCENARIOS,
+                   help=f"pocet scenaru (vychozi {NEW_SCENARIOS})")
+    p.add_argument("--seed", type=int, default=None,
+                   help="vychozi: o 1 vyssi nez nejvyssi dosud pouzity")
+    p.add_argument("--run", action="store_true",
+                   help="hned navazat kroky 2 (simulate) a 3 (check)")
+    p.add_argument("--jobs", type=int, default=None,
+                   help="soubeznych behu pro --run")
+    p.add_argument("--yes", action="store_true", help="neptat se na potvrzeni")
     p = sub.add_parser("define", help="krok 1")
     p.add_argument("campaign")
     p.add_argument("--yes", action="store_true", help="neptat se na potvrzeni")
@@ -468,6 +624,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.step == "status":
             print_status(build)
+        elif args.step == "new":
+            step_new(build, args.scenarios, args.seed, args.yes, args.run, args.jobs)
         elif args.step == "define":
             step_define(build, args.campaign, args.yes)
         elif args.step == "simulate":
