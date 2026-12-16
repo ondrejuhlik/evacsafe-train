@@ -134,6 +134,18 @@ ensemble:
   #                  85 % CV radku
   final_trees: cv_median
 
+# Finalni (ukladany) model (rozhodnuti uzivatele 2026-11-30).
+#   cv   uci se jen na CV radcich; testovaci sadu nikdy nevidi (puvodni chovani)
+#   all  metriky se zmeri modelem z CV radku (CV mimo fold, test z modelu
+#        na vsech CV radcich) a ulozeny model se pak STEJNYM postupem nauci
+#        na vsech radcich vcetne testovacich. Uvadene metriky tedy patri
+#        postupu, ne presne ulozenemu modelu - ten ma o testovaci sadu vic
+#        dat, takze jsou mirne pesimisticke. Predikce ulozeneho modelu jsou
+#        ve sloupci pred_final (na testu nejsou nezavisle!).
+# Ctou 04_Train_RSET.py, 10_Train_Curve_Wagons.py a 12_Train_GP.py.
+final_model:
+  fit_on: all
+
 optuna:
   enabled: false                       # volitelne ladeni
   n_trials: 100

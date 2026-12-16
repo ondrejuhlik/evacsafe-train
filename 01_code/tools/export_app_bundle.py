@@ -88,13 +88,16 @@ RANGE_COLUMNS = ["CountWagons", "WidthWalkway", "WidthStationExit", "ExitSpacing
                  "TrainOffsetRatio", "LoadFactorRealised", "PreEvacMedian", "PreEvacSigma",
                  "ReqChildren", "ReqSeniors", "ReqAdults", "CountOcc", "DistExitAhead",
                  "DistExitBehind", "CountOccPerWagonStd"]
+#: Reference cases: this many per wagon count, but about REFERENCE_TOTAL in
+#: all (the application evaluates every one of them when it starts).
 REFERENCE_PER_WAGON_COUNT = 4
+REFERENCE_TOTAL = 12
 WAGON_RE = re.compile(r"\[vuz (\d+)\]")
 
 
 def build_parser():
     parser = base_parser(__doc__.strip().splitlines()[0])
-    parser.add_argument("--dataset", default="v7+v8_inputs",
+    parser.add_argument("--dataset", default="v7+v8_inputs_test10",
                         help="Training set tag (03_Build_Training_Data.py --feature-set inputs).")
     parser.add_argument("--rset-run", type=Path, default=None,
                         help="04_Train_RSET.py result folder; default the latest "
@@ -102,6 +105,10 @@ def build_parser():
     parser.add_argument("--gp-run", type=Path, default=None,
                         help="12_Train_GP.py result folder; default the latest "
                              "04_results/train_gp/<dataset>_* run.")
+    parser.add_argument("--deploy-model", default=None, choices=("xgb", "gp", "xgb+gp"),
+                        help="Candidate deployed for every target of the Gaussian process run; "
+                             "default the one the run deployed. --train-clear-model wins for "
+                             "the train clearance.")
     parser.add_argument("--train-clear-model", default=None, choices=("xgb", "gp", "xgb+gp"),
                         help="Candidate the application reports for the train clearance "
                              "time; default the one the Gaussian process run deployed.")
@@ -297,12 +304,25 @@ def realised_population(row: dict, modules: dict) -> dict:
 # --------------------------------------------------------------------------
 
 
-def prediction_intervals(run: Path) -> dict:
-    """Quantiles of actual run / predicted scenario mean, CV out of fold, per wagon bin."""
+def prediction_intervals(run: Path, columns: dict[str, str] | None = None) -> dict:
+    """Quantiles of actual run / predicted scenario mean, CV out of fold, per wagon bin.
+
+    `columns` names the deployed candidate per target (csv target name ->
+    column of scenario_predictions.csv) where it is not the run's own `pred`.
+    """
+    columns = {t: c for t, c in (columns or {}).items() if c != "pred"}
+    scen_pred = {}
+    if columns:
+        for r in _read_csv(run / "scenario_predictions.csv"):
+            if r["Target"] in columns:
+                scen_pred[(r["Target"], r["Campaign"], r["Scenario"])] = float(
+                    r[columns[r["Target"]]])
     by = defaultdict(list)
     for r in _read_csv(run / "run_predictions.csv"):
+        pred = scen_pred.get((r["Target"], r["Campaign"], r["Scenario"]), None)
         by[(r["Target"], r["Campaign"], r["Scenario"], r["Split"],
-            int(float(r["CountWagons"])))].append((float(r["actual"]), float(r["pred"])))
+            int(float(r["CountWagons"])))].append(
+                (float(r["actual"]), float(r["pred"]) if pred is None else pred))
     out = {}
     for key, target in INTERVAL_TARGETS.items():
         bins = []
@@ -322,8 +342,17 @@ def prediction_intervals(run: Path) -> dict:
                 continue
             mean = statistics.fmean(p for _, p in v)
             inside[n] += [b["q05"] <= a / mean <= b["q95"] for a, _ in v]
+        if len(inside) > 4:
+            # A random test set has every wagon count: report per bin.
+            merged = {}
+            for b in bins:
+                hits = [x for n, v in inside.items()
+                        if b["wagons_min"] <= n <= b["wagons_max"] for x in v]
+                if hits:
+                    merged[f"{b['wagons_min']}-{b['wagons_max']}"] = hits
+            inside = merged
         coverage = {str(n): {"n_runs": len(v), "coverage": sum(v) / len(v)}
-                    for n, v in sorted(inside.items())}
+                    for n, v in sorted(inside.items(), key=lambda kv: str(kv[0]).zfill(5))}
         out[key] = {"nominal": INTERVAL_QUANTILES[-1] - INTERVAL_QUANTILES[0], "bins": bins,
                     "holdout_coverage": coverage,
                     "meaning": "podil jednotlivych behu simulace v pasmu kolem predikovaneho "
@@ -338,24 +367,48 @@ def prediction_intervals(run: Path) -> dict:
     return out
 
 
+def split_info(build: dict, dataset: str, rset_run: Path) -> dict:
+    """How the test set was chosen and what the saved models were fitted on."""
+    report = REPO_ROOT / build["output_dir"] / dataset / "build_report.yaml"
+    test = (_load_yaml(report).get("test_split") if report.is_file() else None) \
+        or {"rule": "wagon_counts"}
+    meta = _load_yaml(rset_run / "metrics.yaml")
+    preds = [r for r in _read_csv(rset_run / "scenario_predictions.csv")
+             if r["Target"] == "RSET"]
+    return {"test": test, "final_fit_on": meta.get("final_fit_on", "cv"),
+            "scenarios_cv": sum(r["Split"] == "cv" for r in preds),
+            "scenarios_test": sum(r["Split"] == "holdout" for r in preds),
+            "test_wagon_counts": sorted({int(float(r["CountWagons"])) for r in preds
+                                         if r["Split"] == "holdout"})}
+
+
 def reference_cases(rset_run: Path, extras: dict[str, Path],
                     manifest: dict[tuple[str, str], dict], modules: dict,
-                    clear_column: str = "pred") -> list[dict]:
+                    clear_column: str = "pred",
+                    columns: dict[str, str] | None = None) -> list[dict]:
     """Holdout scenarios with inputs and final-model predictions (application self-test).
 
     `rset_run` and extras["train_clear"] are the folders whose `pred` column
     is what the application has to reproduce: the 12_Train_GP.py run for the
     targets it covers.
     """
+    def saved(r: dict, column: str = "pred") -> float:
+        # <column>_final is what the SAVED model gives; it differs from the
+        # honest prediction when the saved model was refitted on all rows.
+        return float(r.get(f"{column}_final") or r[column])
+
     preds = defaultdict(dict)
     for r in _read_csv(rset_run / "scenario_predictions.csv"):
         if r["Split"] == "holdout":
-            preds[(r["Campaign"], r["Scenario"])][r["Target"]] = float(r["pred"])
+            preds[(r["Campaign"], r["Scenario"])][r["Target"]] = saved(
+                r, (columns or {}).get(r["Target"], "pred"))
             preds[(r["Campaign"], r["Scenario"])]["CountWagons"] = int(float(r["CountWagons"]))
+    counts = {p["CountWagons"] for p in preds.values()}
+    per_count = max(1, min(REFERENCE_PER_WAGON_COUNT, REFERENCE_TOTAL // max(len(counts), 1)))
     chosen, taken = [], Counter()
     for key in sorted(preds):
         n = preds[key]["CountWagons"]
-        if key in manifest and taken[n] < REFERENCE_PER_WAGON_COUNT:
+        if key in manifest and taken[n] < per_count:
             taken[n] += 1
             chosen.append(key)
     curve, wagons, clear = defaultdict(dict), defaultdict(dict), {}
@@ -363,18 +416,18 @@ def reference_cases(rset_run: Path, extras: dict[str, Path],
         for r in _read_csv(extras["curve"] / "curve_predictions.csv"):
             k = (r["Campaign"], r["Scenario"])
             if k in chosen:
-                curve[k][r["Fraction"]] = float(r["pred"])
+                curve[k][r["Fraction"]] = saved(r)
     if "wagon_clear" in extras:
         for r in _read_csv(extras["wagon_clear"] / "wagon_predictions.csv"):
             k = (r["Campaign"], r["Scenario"])
             if k in chosen:
-                wagons[k][r["Wagon"]] = {"pred": float(r["pred"]), "occ": float(r["WagonOcc"]),
+                wagons[k][r["Wagon"]] = {"pred": saved(r), "occ": float(r["WagonOcc"]),
                                          "dist": float(r["WagonDistExit"])}
     if "train_clear" in extras:
         for r in _read_csv(extras["train_clear"] / "train_clear_predictions.csv"):
             k = (r["Campaign"], r["Scenario"])
             if k in chosen:
-                clear[k] = float(r[clear_column])
+                clear[k] = saved(r, clear_column)
     cases = []
     for key in chosen:
         row = manifest[key]
@@ -427,6 +480,12 @@ def main(argv=None) -> int:
     if gp_run is not None:
         gp_meta = _load_yaml(gp_run / "metrics.yaml")
         gp_metrics = gp_meta["metrics"]
+        if args.deploy_model:
+            for key, info in gp_metrics.items():
+                if args.deploy_model not in info["candidates"]:
+                    logger.error("The run has no %s candidate for %s.", args.deploy_model, key)
+                    return 1
+                info["deployed"] = args.deploy_model
         if args.train_clear_model and "train_clear" in gp_metrics:
             if args.train_clear_model not in gp_metrics["train_clear"]["candidates"]:
                 logger.error("The run has no %s candidate for train_clear.",
@@ -516,6 +575,10 @@ def main(argv=None) -> int:
     # Folders whose predictions are the deployed model's.
     pred_run = gp_run if "rset" in gp_metrics else rset_run
     pred_extras = {k: v for k, v in sources.items() if k in EXTRA_MODELS}
+    # Column of the deployed candidate per csv target name (the run's `pred`
+    # is the candidate IT deployed, which --deploy-model may have overridden).
+    deployed_columns = {INTERVAL_TARGETS[k]: gp_metrics[k]["deployed"]
+                        for k in INTERVAL_TARGETS if k in gp_metrics}
     clear_column = "pred"
     if "train_clear" in gp_metrics and "train_clear" in models:
         pred_extras["train_clear"] = gp_run
@@ -528,16 +591,31 @@ def main(argv=None) -> int:
         "dataset": args.dataset,
         "campaigns": campaigns,
         "status": "demo - neregistrovany model; release jen pres tools/register_model.py",
+        "split": split_info(build, args.dataset, rset_run),
         "constants": constants(_load_yaml(CONFIG_DIR / "features_train.yaml"), profiles,
                                _load_yaml(CONFIG_DIR / "campaign.yaml")),
         "modules": modules,
         "input_ranges": input_ranges(list(manifest.values())),
         "models": models,
-        "intervals": prediction_intervals(pred_run),
+        "intervals": prediction_intervals(pred_run, deployed_columns),
         "reference_cases": reference_cases(pred_run, pred_extras, manifest, modules,
-                                               clear_column),
+                                           clear_column, deployed_columns),
     }
     logger.info("reference cases: %d holdout scenarios", len(bundle["reference_cases"]))
+    # Split of the evacuees between the exits: positions fitted by 14_Fit_Exit_Split.py.
+    splits = sorted((results / "exit_split").glob("*/exit_split.yaml"),
+                    key=lambda q: q.parent.name.rsplit("_", 2)[-2:])
+    if splits:
+        spec = _load_yaml(splits[-1])
+        bundle["exit_split"] = {"run": splits[-1].parent.name, "campaigns": spec["campaigns"],
+                                "door_positions": spec["door_positions"],
+                                "metrics": spec["metrics"], "control": spec.get("control"),
+                                "run_sd_persons_median": spec.get("run_sd_persons_median")}
+        logger.info("exit split %s: MAE %.1f persons (%.2f points of share)", splits[-1].parent.name,
+                    spec["metrics"]["mae_persons"], spec["metrics"]["mae_share_pp"])
+    else:
+        logger.warning("No exit split calibration (01_code/14_Fit_Exit_Split.py): the "
+                       "application will split the evacuees by wagon length.")
     if args.dry_run:
         logger.info("Dry run: nothing written.")
         return 0

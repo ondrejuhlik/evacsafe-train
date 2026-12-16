@@ -17,8 +17,12 @@ features, and compares three candidates on the same scenarios:
     gp       the Gaussian process
     xgb+gp   mean of the two predictions in seconds
 
-Cross-validated predictions are out of fold; holdout predictions and the
-saved model come from a fit on all CV rows. The candidate named by --deploy
+Cross-validated predictions are out of fold; test predictions come from a
+fit on all CV rows. With final_model.fit_on "all" (train_rset.yaml) the
+saved process is then refitted on every scenario, test included; the
+metrics stay those of the models that never saw the test set, and the
+saved model's own predictions go to the <candidate>_final columns (the
+application's self-test compares against them). The candidate named by --deploy
 is the model of this run: its predictions are the `pred` column of the
 outputs and the release gates are logged for it (and for the other two).
 
@@ -91,11 +95,13 @@ CANDIDATES = ("xgb", "gp", "xgb+gp")
 GP_FORMAT = "evacsafe-gp-1"
 #: Largest relative difference tolerated between scikit-learn and the saved file.
 EXPORT_TOL = 1e-8
+#: Wagon-count bins of the test metrics (same as the application's intervals).
+WAGON_BINS = [(3, 6), (7, 10), (11, 16)]
 
 
 def build_parser():
     parser = base_parser(__doc__.strip().splitlines()[0])
-    parser.add_argument("--dataset", default="v7+v8_inputs",
+    parser.add_argument("--dataset", default="v7+v8_inputs_test10",
                         help="Training set tag of 03_Build_Training_Data.py (input-only set).")
     parser.add_argument("--targets", default="rset,rset_q90,train_clear",
                         help="Comma-separated subset of rset, rset_q90, train_clear.")
@@ -145,16 +151,24 @@ def latest_run(root: Path, pattern: str, needs: str) -> Path | None:
     return hits[-1] if hits else None
 
 
+def _xgb_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """pred -> xgb, and the saved ensemble's prediction -> xgb_final."""
+    if "pred_final" not in df.columns:
+        # Runs older than final_model.fit_on: the saved model is the CV-row model.
+        df = df.assign(pred_final=df["pred"])
+    return df.rename(columns={"pred": "xgb", "pred_final": "xgb_final"})
+
+
 def xgb_scenarios(run: Path, target: str) -> pd.DataFrame:
-    df = pd.read_csv(run / "scenario_predictions.csv", dtype={"Scenario": str})
-    return df.loc[df["Target"] == target, KEY + ["pred"]].rename(columns={"pred": "xgb"})
+    df = _xgb_columns(pd.read_csv(run / "scenario_predictions.csv", dtype={"Scenario": str}))
+    return df.loc[df["Target"] == target, KEY + ["xgb", "xgb_final"]]
 
 
 def train_clear_scenarios(run: Path) -> pd.DataFrame:
     """Target and XGBoost prediction of the train clearance time, per scenario."""
-    df = pd.read_csv(run / "train_clear_predictions.csv", dtype={"Scenario": str})
-    return df[KEY + ["TrainClearTime", "Runs", "pred"]].rename(
-        columns={"pred": "xgb", "Runs": "runs_clear"})
+    df = _xgb_columns(pd.read_csv(run / "train_clear_predictions.csv", dtype={"Scenario": str}))
+    return df[KEY + ["TrainClearTime", "Runs", "xgb", "xgb_final"]].rename(
+        columns={"Runs": "runs_clear"})
 
 
 # --------------------------------------------------------------------------
@@ -228,9 +242,14 @@ def evaluate_export(spec: dict, X: np.ndarray, norm: np.ndarray) -> np.ndarray:
     return np.exp(raw * spec["y_std"] + spec["y_mean"]) * norm
 
 
-def fit_target(scen: pd.DataFrame, features: list[str], column: str, args
-               ) -> tuple[np.ndarray, GaussianProcess]:
-    """GP predictions in seconds (CV out of fold, holdout final) and the final model."""
+def fit_target(scen: pd.DataFrame, features: list[str], column: str, args, fit_on: str
+               ) -> tuple[np.ndarray, np.ndarray, GaussianProcess]:
+    """GP predictions in seconds and the model to save.
+
+    Returns the honest predictions (CV out of fold, test from the fit on
+    all CV scenarios), the predictions of the saved model on every
+    scenario, and the saved model.
+    """
     cv = (scen["Split"] == "cv").to_numpy()
     X = scen[features].to_numpy(float)
     norm = scen[NORMALIZER].to_numpy(float)
@@ -252,7 +271,14 @@ def fit_target(scen: pd.DataFrame, features: list[str], column: str, args
     logger.info("  final model on %d CV scenarios, %.0f s; constant %.3g, noise %.3g",
                 int(cv.sum()), time.perf_counter() - t0, k.k1.k1.constant_value,
                 k.k2.noise_level)
-    return pred, final
+    if fit_on == "all" and (~cv).any():
+        t0 = time.perf_counter()
+        final = GaussianProcess(args.seed, args.restarts).fit(X, norm, y)
+        k = final.model.kernel_
+        logger.info("  saved model refitted on all %d scenarios (CV + test), %.0f s; "
+                    "constant %.3g, noise %.3g", len(scen), time.perf_counter() - t0,
+                    k.k1.k1.constant_value, k.k2.noise_level)
+    return pred, final.predict(X, norm), final
 
 
 def save_gp(final: GaussianProcess, scen: pd.DataFrame, features: list[str], key: str,
@@ -290,11 +316,17 @@ def save_gp(final: GaussianProcess, scen: pd.DataFrame, features: list[str], key
         },
         "training": {"dataset": args.dataset, "campaigns": report.get("campaigns"),
                      "build_seed": report.get("seed"), "train_seed": args.seed,
-                     "restarts": args.restarts, "scenarios_cv": len(spec["alpha"])},
+                     "restarts": args.restarts, "final_fit_on": info["final_fit_on"],
+                     "scenarios_fitted": len(spec["alpha"]),
+                     "test_split": report.get("test_split")},
         "metrics": {"gp": {s: train_mod._headline(info["candidates"]["gp"][s])
                            for s in ("cv", "holdout") if s in info["candidates"]["gp"]},
-                    "note": "ulozeny model je finalni (vsechny CV scenare); cv je odhad "
-                            "z foldu, holdout z drzenych souprav"},
+                    "note": ("ulozeny model se ucil na VSECH scenarich vcetne testovacich; "
+                             "cv je odhad z foldu, holdout z modelu na CV scenarich - "
+                             "cisla patri postupu, ne presne tomuto modelu"
+                             if info["final_fit_on"] == "all" else
+                             "ulozeny model je finalni (vsechny CV scenare); cv je odhad "
+                             "z foldu, holdout z testovacich scenaru")},
     }
     card_path = model_dir / f"{key}_gp.yaml"
     card_path.write_text(yaml.safe_dump(card, allow_unicode=True, sort_keys=False),
@@ -312,8 +344,15 @@ def candidate_metrics(pred: pd.DataFrame, column: str) -> dict:
     out = {}
     holdout = pred["Split"] == "holdout"
     groups = {"cv": pred["Split"] == "cv", "holdout": holdout}
-    for n in sorted(pred.loc[holdout, "CountWagons"].unique()):
-        groups[f"holdout_{int(n)}"] = holdout & (pred["CountWagons"] == n)
+    counts = sorted(pred.loc[holdout, "CountWagons"].unique())
+    if len(counts) <= 4:
+        for n in counts:
+            groups[f"holdout_{int(n)}"] = holdout & (pred["CountWagons"] == n)
+    else:
+        # A random test set has every wagon count; a handful of scenarios
+        # per count says nothing, so they are reported in bins.
+        for lo, hi in WAGON_BINS:
+            groups[f"holdout_{lo}-{hi}"] = holdout & pred["CountWagons"].between(lo, hi)
     for name in CANDIDATES:
         if name not in pred.columns:
             continue
@@ -335,22 +374,26 @@ def log_candidates(key: str, cand: dict) -> None:
 
 
 def run_target(scen: pd.DataFrame, features: list[str], key: str, column: str, args,
-               gates: dict) -> tuple[pd.DataFrame, GaussianProcess, dict]:
+               gates: dict, fit_on: str) -> tuple[pd.DataFrame, GaussianProcess, dict]:
     logger.info("-" * 70)
     logger.info("Target %s (%s): %d scenarios (%d cv, %d holdout)", key, column, len(scen),
                 int((scen["Split"] == "cv").sum()), int((scen["Split"] == "holdout").sum()))
     pred = scen.copy()
-    pred["gp"], final = fit_target(scen, features, column, args)
+    pred["gp"], pred["gp_final"], final = fit_target(scen, features, column, args, fit_on)
     if "xgb" in pred.columns:
         pred["xgb+gp"] = pred[["xgb", "gp"]].mean(axis=1, skipna=False)
+        pred["xgb+gp_final"] = pred[["xgb_final", "gp_final"]].mean(axis=1, skipna=False)
     deployed = args.deploy if args.deploy in pred.columns else "gp"
     if deployed != args.deploy:
         logger.warning("  no XGBoost predictions for %s; the model of this run is gp", key)
     pred["pred"] = pred[deployed]
+    # What the saved models give; on the test rows independent only if
+    # final_model.fit_on is "cv".
+    pred["pred_final"] = pred[f"{deployed}_final"]
     cand = candidate_metrics(pred, column)
     log_candidates(key, cand)
     info = {"target": column, "normalize_by": NORMALIZER, "deployed": deployed,
-            "candidates": cand, "gates": {}}
+            "final_fit_on": fit_on, "candidates": cand, "gates": {}}
     for name, groups in cand.items():
         checks = train_mod.evaluate_gates(groups.get("cv", {}), gates)
         info["gates"][name] = {"passed": bool(checks) and all(c["passed"] for c in checks),
@@ -371,9 +414,11 @@ def scenario_rows(pred: pd.DataFrame, column: str) -> pd.DataFrame:
     out["runs"] = pred["runs"]
     out["err"] = out["pred"] - out["actual"]
     out["ape_pct"] = 100.0 * out["err"].abs() / out["actual"]
+    out["pred_final"] = pred["pred_final"]
     for name in CANDIDATES:
         if name in pred.columns:
             out[name] = pred[name]
+            out[f"{name}_final"] = pred[f"{name}_final"]
     out.insert(0, "Target", column)
     return out
 
@@ -420,8 +465,11 @@ def main(argv=None) -> int:
     logger.info("Dataset %s: %d valid runs -> %d scenarios (%d cv, %d holdout), %d features",
                 args.dataset, len(frame), len(scen), int((scen["Split"] == "cv").sum()),
                 int((scen["Split"] == "holdout").sum()), len(features))
-    logger.info("scikit-learn %s; seed %d; optimiser restarts %d; model of the run: %s",
-                sklearn.__version__, args.seed, args.restarts, args.deploy)
+    fit_on = train_mod.final_fit_mode(hp)
+    logger.info("scikit-learn %s; seed %d; optimiser restarts %d; model of the run: %s; "
+                "saved model fitted on %s", sklearn.__version__, args.seed, args.restarts,
+                args.deploy, "all scenarios (CV + test)" if fit_on == "all" else "CV scenarios")
+    logger.info("Test split of the dataset: %s", report.get("test_split"))
 
     xgb_run = args.xgb_run or latest_run(results / "train_rset", f"{args.dataset}_ratio_*",
                                          "scenario_predictions.csv")
@@ -457,7 +505,7 @@ def main(argv=None) -> int:
                 logger.info("train clearance: %d of %d scenarios have a target", len(table),
                             before)
             pred, final, info = run_target(table, features, key, column, args,
-                                           hp["release_gates"])
+                                           hp["release_gates"], fit_on)
             all_metrics[key] = info
             if key in FRAME_TARGETS:
                 # Same breakdown as 04_Train_RSET.py, for the model of the run.
@@ -471,8 +519,9 @@ def main(argv=None) -> int:
                 continue
             save_gp(final, table, features, key, column, model_dir, info, args, report)
             if key == TRAIN_CLEAR[0]:
-                cols = KEY + ["Split", "Fold", "CountWagons", column, "pred"] \
-                    + [c for c in CANDIDATES if c in pred.columns]
+                cols = KEY + ["Split", "Fold", "CountWagons", column, "pred", "pred_final"] \
+                    + [c for name in CANDIDATES if name in pred.columns
+                       for c in (name, f"{name}_final")]
                 pred[cols].to_csv(out_dir / "train_clear_predictions.csv", index=False)
 
     if args.dry_run:
@@ -486,6 +535,7 @@ def main(argv=None) -> int:
     with (out_dir / "metrics.yaml").open("w", encoding="utf-8") as fh:
         yaml.safe_dump({"script": SCRIPT, "seed": args.seed, "dataset": args.dataset,
                         "normalize_by": NORMALIZER, "deploy": args.deploy,
+                        "final_fit_on": fit_on, "test_split": report.get("test_split"),
                         "features": features, "sklearn": sklearn.__version__,
                         "xgb_run": xgb_run.name if xgb_run else None,
                         "extras_run": extras_run.name if extras_run else None,

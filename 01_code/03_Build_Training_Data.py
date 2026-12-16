@@ -28,6 +28,9 @@ Implementation notes:
     the report equal to simulated runs.
   * The held-out set is whole scenarios with the real ICE3neo formations
     (campaign.yaml run.validation_wagon_counts), not a random fraction.
+    With --test-split random it is a random share of scenarios instead
+    (build_training.yaml test_split, which also says why) and the output
+    goes to <tag>_test<percent>.
 """
 
 from __future__ import annotations
@@ -96,6 +99,14 @@ def build_parser():
         default=None,
         help="Named feature set from build_training.yaml feature_sets (e.g. "
              "'inputs' = scenario inputs only). Output goes to <tag>_<set>.",
+    )
+    parser.add_argument(
+        "--test-split",
+        default="wagons",
+        choices=("wagons", "random"),
+        help="Test set: 'wagons' holds out whole wagon counts (campaign.yaml "
+             "run.validation_wagon_counts); 'random' a random share of scenarios "
+             "(build_training.yaml test_split). 'random' writes to <tag>_test<percent>.",
     )
     parser.add_argument(
         "--keep-flagged",
@@ -467,10 +478,52 @@ def assign_groups(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def random_test_units(df: pd.DataFrame, spec: dict) -> pd.Series:
+    """Row mask of a random test set, spread evenly over wagon counts and campaigns.
+
+    The unit is a scenario (all its runs) or a whole consist. Units are
+    ordered by wagon count and campaign with a random order inside, and
+    every 1/fraction-th one is taken (systematic sampling), so each wagon
+    count contributes its share.
+    """
+    unit = str(spec.get("unit", "scenario"))
+    if unit not in ("scenario", "consist"):
+        raise ValueError(f"test_split.unit must be scenario or consist, got {unit!r}")
+    fraction = float(spec["fraction"])
+    if not 0.0 < fraction < 0.5:
+        raise ValueError(f"test_split.fraction must be in (0, 0.5), got {fraction}")
+    key = ["Campaign", "Scenario"] if unit == "scenario" else ["Group"]
+    units = (df.groupby(key).agg(CountWagons=("CountWagons", "first"),
+                                 Campaign_=("Campaign", "min")).reset_index())
+    rng = np.random.default_rng(int(spec["seed"]))
+    # Sorted before the draw, so the result does not depend on the row order.
+    units = units.sort_values(key).reset_index(drop=True)
+    units["_r"] = rng.random(len(units))
+    units = units.sort_values(["CountWagons", "Campaign_", "_r"]).reset_index(drop=True)
+    pos = (np.arange(len(units)) + rng.random()) * fraction
+    units["_test"] = np.floor(pos) > np.floor(pos - fraction)
+    picked = df[key].merge(units[key + ["_test"]], on=key, how="left")["_test"].to_numpy()
+    logger.info("Random test set: %d of %d %ss (%.1f %%), %d of %d rows; seed %s",
+                int(units["_test"].sum()), len(units), unit, 100.0 * units["_test"].mean(),
+                int(picked.sum()), len(df), spec["seed"])
+    per_count = units.groupby("CountWagons")["_test"].agg(["sum", "size"])
+    logger.info("  test %ss per wagon count: %s", unit,
+                ", ".join(f"{int(n)}: {int(r['sum'])}/{int(r['size'])}"
+                          for n, r in per_count.iterrows()))
+    return pd.Series(picked, index=df.index)
+
+
 def assign_splits(df: pd.DataFrame, holdout_wagons: list[int], n_splits: int,
-                  seed: int) -> pd.DataFrame:
-    """Hold out whole consists by wagon count, GroupKFold the rest by Group."""
-    df["Split"] = np.where(df["CountWagons"].isin(holdout_wagons), "holdout", "cv")
+                  seed: int, test_spec: dict | None = None) -> pd.DataFrame:
+    """Set the test rows aside, GroupKFold the rest by Group.
+
+    Without `test_spec` the test set is whole wagon counts; with it a random
+    share of scenarios or consists (random_test_units).
+    """
+    if test_spec is None:
+        df["Split"] = np.where(df["CountWagons"].isin(holdout_wagons), "holdout", "cv")
+    else:
+        df["Split"] = np.where(random_test_units(df, test_spec), "holdout", "cv")
     df["Fold"] = -1
     cv = (df["Split"] == "cv").to_numpy()
     gkf = GroupKFold(n_splits=n_splits, shuffle=True, random_state=seed)
@@ -478,14 +531,25 @@ def assign_splits(df: pd.DataFrame, holdout_wagons: list[int], n_splits: int,
     for fold, (_, test_idx) in enumerate(gkf.split(cv_index, groups=df.loc[cv, "Group"])):
         df.loc[cv_index[test_idx], "Fold"] = fold
 
-    # Leakage guard: no consist may sit in two folds or in both parts.
-    per_group = df.groupby("Group")["Fold"].nunique()
+    # Leakage guards: no consist in two folds, no scenario in both parts.
+    per_group = df[cv].groupby("Group")["Fold"].nunique()
     if (per_group > 1).any():
         raise RuntimeError(f"Consists split across folds: {list(per_group[per_group > 1].index)}")
-
-    groups = df.groupby("Group").first()
-    logger.info("Held-out wagon counts %s: %d consists, %d rows",
-                holdout_wagons, int((groups["Split"] == "holdout").sum()), int((~cv).sum()))
+    per_scen = df.groupby(["Campaign", "Scenario"])["Split"].nunique()
+    if (per_scen > 1).any():
+        raise RuntimeError(f"{int((per_scen > 1).sum())} scenarios sit in both CV and test")
+    shared = set(df.loc[cv, "Group"]) & set(df.loc[~cv, "Group"])
+    if test_spec is None or test_spec.get("unit") == "consist":
+        if shared:
+            raise RuntimeError(f"{len(shared)} consists sit in both CV and test")
+        logger.info("Test set (%s): %d consists, %d rows",
+                    f"wagon counts {holdout_wagons}" if test_spec is None else "random consists",
+                    df.loc[~cv, "Group"].nunique(), int((~cv).sum()))
+    else:
+        logger.info("Test set (random scenarios): %d scenarios, %d rows; %d of their %d "
+                    "consists also occur in CV (the test asks for a new scenario, not a "
+                    "new consist)", len(df[~cv].groupby(["Campaign", "Scenario"])),
+                    int((~cv).sum()), len(shared), df.loc[~cv, "Group"].nunique())
     for fold in range(n_splits):
         part = df[df["Fold"] == fold]
         logger.info("  fold %d: %3d consists, %5d rows", fold, part["Group"].nunique(), len(part))
@@ -529,6 +593,10 @@ def main(argv=None) -> int:
 
     names = args.campaigns.split(",") if args.campaigns else build["default_campaigns"]
     tag = "+".join(names) + (f"_{args.feature_set}" if args.feature_set else "")
+    test_spec = None
+    if args.test_split == "random":
+        test_spec = dict(build["test_split"])
+        tag += f"_test{round(100 * float(test_spec['fraction']))}"
     exclude, protected = resolve_feature_set(build, args.feature_set)
     logger.info("Feature set: %s", args.feature_set or "default")
     out_dir = REPO_ROOT / build["output_dir"] / tag
@@ -579,7 +647,7 @@ def main(argv=None) -> int:
     # 6.-7. Split first, so pruning sees only the CV part.
     df = assign_groups(df)
     df = assign_splits(df, campaign_cfg["run"]["validation_wagon_counts"],
-                       train_cfg["split"]["n_splits"], args.seed)
+                       train_cfg["split"]["n_splits"], args.seed, test_spec)
 
     candidates, feat_report = candidate_features(df, build, exclude)
     features, pruned = prune_correlated(
@@ -602,6 +670,11 @@ def main(argv=None) -> int:
         "rows": int(len(frame)),
         "scenarios": int(len(frame[["Campaign", "Scenario"]].drop_duplicates())),
         "consists": int(frame["Group"].nunique()),
+        "test_split": ({"rule": "wagon_counts",
+                        "wagon_counts": list(campaign_cfg["run"]["validation_wagon_counts"])}
+                       if test_spec is None else {"rule": "random", **test_spec}),
+        "scenarios_holdout": int(len(frame.loc[frame["Split"] == "holdout",
+                                               ["Campaign", "Scenario"]].drop_duplicates())),
         "rows_cv": int((frame["Split"] == "cv").sum()),
         "rows_holdout": int((frame["Split"] == "holdout").sum()),
         "holdout_scenarios": sorted(frame.loc[frame["Split"] == "holdout", "Scenario"].unique().tolist()),

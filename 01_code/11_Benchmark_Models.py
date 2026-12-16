@@ -75,7 +75,7 @@ BLENDS = {"xgb+gp": ("xgb", "gp"), "xgb+mlp": ("xgb", "mlp"), "xgb+gp+mlp": ("xg
 
 def build_parser():
     parser = base_parser(__doc__.strip().splitlines()[0])
-    parser.add_argument("--dataset", default="v7+v8_inputs",
+    parser.add_argument("--dataset", default="v7+v8_inputs_test10",
                         help="Training set tag of 03_Build_Training_Data.py (input-only set).")
     parser.add_argument("--models", default=",".join(FITTED),
                         help="Comma-separated subset of: " + ", ".join(FITTED) + ".")

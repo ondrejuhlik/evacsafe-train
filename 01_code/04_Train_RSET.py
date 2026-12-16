@@ -80,6 +80,21 @@ SEED_STRIDE = 1000
 
 FINAL_TREES_MODES = ("cv_median", "early_stopping")
 
+#: Rows the saved model is fitted on (train_rset.yaml final_model.fit_on).
+FINAL_FIT_MODES = ("cv", "all")
+
+
+def final_fit_mode(hp: dict) -> str:
+    """'cv' or 'all': whether the saved model also learns from the test rows.
+
+    With 'all' the metrics still come from models that never saw the test
+    rows; only the saved model is refitted, the same way, on everything.
+    """
+    mode = str((hp.get("final_model") or {}).get("fit_on", "cv"))
+    if mode not in FINAL_FIT_MODES:
+        raise ValueError(f"final_model.fit_on must be one of {FINAL_FIT_MODES}, got {mode!r}.")
+    return mode
+
 
 def build_parser():
     parser = base_parser(__doc__.strip().splitlines()[0])
@@ -175,6 +190,9 @@ def scenario_table(rows: pd.DataFrame, target: str) -> pd.DataFrame:
         pred=("pred", "mean"),
         anchor=("AnalyticalRSET", "mean"),
         runs=(target, "size"),
+        # Prediction of the SAVED model; equals pred on the test rows unless
+        # the saved model was refitted on all rows (final_model.fit_on).
+        **({"pred_final": ("pred_final", "mean")} if "pred_final" in rows.columns else {}),
     )
     agg["err"] = agg["pred"] - agg["actual"]
     agg["ape_pct"] = 100.0 * agg["err"].abs() / agg["actual"]
@@ -411,8 +429,13 @@ def save_standalone(finals: list[xgb.XGBRegressor], model_dir: Path, ckpt_dir: P
         "metrics": {
             "scenario_cv": _headline(metrics["scenario_cv"].get("all")),
             "scenario_holdout": _headline(metrics["scenario_holdout"].get("all")),
-            "note": "model ulozeny zde je finalni (vsechny CV radky); scenario_cv "
-                    "je odhad z 5 foldu, scenario_holdout z drzenych souprav",
+            "final_fit_on": metrics.get("final_fit_on", "cv"),
+            "note": ("model ulozeny zde je finalni a ucil se na VSECH radcich vcetne "
+                     "testovacich; scenario_cv je odhad z 5 foldu, scenario_holdout z "
+                     "modelu na CV radcich - obe cisla patri postupu, ne presne tomuto "
+                     "modelu" if metrics.get("final_fit_on") == "all" else
+                     "model ulozeny zde je finalni (vsechny CV radky); scenario_cv "
+                     "je odhad z 5 foldu, scenario_holdout z drzenych souprav"),
         },
     }
     card_path = model_dir / f"{name}.yaml"
@@ -430,7 +453,7 @@ def save_standalone(finals: list[xgb.XGBRegressor], model_dir: Path, ckpt_dir: P
 
 def train_target(frame: pd.DataFrame, features: list[str], target_key: str, cfg: dict,
                  args, device: str, norm: str | None = None, n_seeds: int = 1,
-                 final_trees: str = "early_stopping"
+                 final_trees: str = "early_stopping", fit_on: str = "cv"
                  ) -> tuple[dict, pd.DataFrame, list[xgb.XGBRegressor], pd.DataFrame]:
     target = dv.FEATURE_SPEC["targets"][target_key]["column"]
     floor = float(dv.FEATURE_SPEC["targets"]["rset"]["mc_floor_pct"])
@@ -487,6 +510,24 @@ def train_target(frame: pd.DataFrame, features: list[str], target_key: str, cfg:
     holdout["pred"] = predict_mean(finals, holdout[features]) * (
         1.0 if norm is None else holdout[norm].to_numpy())
 
+    if fit_on == "all" and len(holdout):
+        # The metrics above stay as measured; the model that is saved learns
+        # from the test rows too, by the same procedure.
+        if norm is not None:
+            holdout[fit_col] = holdout[target] / holdout[norm]
+        everything = pd.concat([cv, holdout], ignore_index=True)
+        if final_trees == "cv_median":
+            finals = [fit_fixed(everything, features, fit_col, cfg, n_trees, s, device,
+                                use_weights) for s in final_seeds]
+        else:
+            finals = [fit_xgb(everything, features, fit_col, cfg, s, device, use_weights)
+                      for s in final_seeds]
+        logger.info("  saved model refitted on all %d rows (CV + test), trees %s",
+                    len(everything), ", ".join(str(trees_used(m)) for m in finals))
+    for part in (cv, holdout):
+        part["pred_final"] = predict_mean(finals, part[features]) * (
+            1.0 if norm is None else part[norm].to_numpy())
+
     scen_cv = scenario_table(cv, target)
     scen_ho = scenario_table(holdout, target)
 
@@ -496,6 +537,7 @@ def train_target(frame: pd.DataFrame, features: list[str], target_key: str, cfg:
         "weights": use_weights,
         "ensemble": n_seeds,
         "final_trees": final_trees,
+        "final_fit_on": fit_on,
         "best_iterations_cv": best_iters,
         "trees_final": [trees_used(m) for m in finals],
         "seeds_final": final_seeds,
@@ -573,7 +615,9 @@ def main(argv=None) -> int:
     norm = resolve_normalizer(args, hp, frame)
     logger.info("Target normalization: %s", norm or "none (trees learn the target itself)")
     n_seeds, final_trees = resolve_ensemble(args, hp)
-    logger.info("Ensemble: %d seed(s) per model, final trees by %s", n_seeds, final_trees)
+    fit_on = final_fit_mode(hp)
+    logger.info("Ensemble: %d seed(s) per model, final trees by %s, saved model fitted on %s",
+                n_seeds, final_trees, "all rows (CV + test)" if fit_on == "all" else "CV rows")
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     suffix = ("_noweights" if args.no_weights else "") + ("_ratio" if norm else "")
@@ -588,7 +632,8 @@ def main(argv=None) -> int:
     all_metrics, all_scen, all_runs = {}, [], []
     for target_key in args.targets.split(","):
         metrics, scen, finals, runs = train_target(frame, features, target_key, cfg, args,
-                                                   device, norm, n_seeds, final_trees)
+                                                   device, norm, n_seeds, final_trees,
+                                                   fit_on)
         all_metrics[target_key] = metrics
         all_scen.append(scen)
         all_runs.append(runs)
@@ -622,7 +667,8 @@ def main(argv=None) -> int:
     with (out_dir / "metrics.yaml").open("w", encoding="utf-8") as fh:
         yaml.safe_dump({"script": SCRIPT, "seed": args.seed, "dataset": args.dataset,
                         "normalize_by": norm, "ensemble": n_seeds,
-                        "final_trees": final_trees,
+                        "final_trees": final_trees, "final_fit_on": fit_on,
+                        "test_split": report.get("test_split"),
                         "features": features, "xgboost": xgb.__version__, "device": device,
                         "metrics": all_metrics}, fh, allow_unicode=True, sort_keys=False)
     logger.info("Wrote %s (models in %s), checkpoint copies in %s", out_dir,

@@ -98,7 +98,7 @@ def build_parser():
     parser = base_parser(__doc__.strip().splitlines()[0])
     parser.add_argument("--hyperparams", default=CONFIG_DIR / "train_rset.yaml", type=Path,
                         help="Hyperparameter configuration (models.xgboost, ensemble).")
-    parser.add_argument("--dataset", default="v7+v8_inputs",
+    parser.add_argument("--dataset", default="v7+v8_inputs_test10",
                         help="Training set tag of 03_Build_Training_Data.py; an "
                              "input-only set, so the app can compute its features.")
     parser.add_argument("--ensemble", type=int, default=None,
@@ -307,8 +307,13 @@ def wagon_table(build: dict, campaigns: list[str], runs: pd.DataFrame) -> pd.Dat
 
 
 def train_long(df: pd.DataFrame, features: list[str], target: str, cfg: dict, seed: int,
-               n_seeds: int, device: str, norm: str | None) -> tuple[pd.DataFrame, list, dict]:
+               n_seeds: int, device: str, norm: str | None, fit_on: str = "cv"
+               ) -> tuple[pd.DataFrame, list, dict]:
     """Out-of-fold predictions on CV rows, final ensemble on holdout rows.
+
+    With fit_on "all" the returned (saved) ensemble is then refitted on
+    every row; `pred` keeps the honest predictions and `pred_final` holds
+    those of the saved ensemble.
 
     `df` needs Split, Fold and Group. With `norm` the trees learn
     target / norm and the prediction is multiplied back.
@@ -336,8 +341,13 @@ def train_long(df: pd.DataFrame, features: list[str], target: str, cfg: dict, se
     ho = ~cv
     df.loc[ho, "pred"] = train_mod.predict_mean(finals, df.loc[ho, features]) * scale[ho.to_numpy()]
     logger.info("  final model: %d x %d trees on all %d CV rows", n_seeds, n_trees, int(cv.sum()))
+    if fit_on == "all" and ho.any():
+        finals = [train_mod.fit_fixed(df, features, "_y", cfg, n_trees, s, device, False)
+                  for s in seeds]
+        logger.info("  saved model refitted on all %d rows (CV + test)", len(df))
+    df["pred_final"] = train_mod.predict_mean(finals, df[features]) * scale
     info = {"best_iterations_cv": iters, "trees_final": n_trees, "seeds_final": seeds,
-            "normalize_by": norm}
+            "normalize_by": norm, "final_fit_on": fit_on}
     return df.drop(columns=["_y"]), finals, info
 
 
@@ -396,6 +406,9 @@ def main(argv=None) -> int:
     device = train_mod.resolve_device(cfg.get("device", "cpu"))
     n_seeds, _ = train_mod.resolve_ensemble(args, hp)
     norm = NORMALIZER if NORMALIZER in scen.columns else None
+    fit_on = train_mod.final_fit_mode(hp)
+    logger.info("Saved models fitted on %s", "all rows (CV + test)" if fit_on == "all"
+                else "CV rows")
     logger.info("Ensemble %d seed(s), device %s, curve normalizer %s", n_seeds, device, norm)
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -424,7 +437,7 @@ def main(argv=None) -> int:
         curve_features = features + ["Fraction"]
         curve_cfg = dict(cfg, monotone_constraints={"Fraction": 1})
         curve, finals, info = train_long(curve, curve_features, "TimeMean", curve_cfg,
-                                         args.seed, n_seeds, device, norm)
+                                         args.seed, n_seeds, device, norm, fit_on)
         info["all"] = log_split_metrics("curve, all fractions", curve, "TimeMean")
         fr = np.sort(curve["Fraction"].unique())
         info["by_fraction"] = {}
@@ -433,7 +446,8 @@ def main(argv=None) -> int:
                 f"curve, fraction {f:.2f}", curve[curve["Fraction"] == f], "TimeMean")
         metrics["curve"] = info
         if not args.dry_run:
-            curve[KEY + ["Split", "Fold", "CountWagons", "Fraction", "TimeMean", "pred"]] \
+            curve[KEY + ["Split", "Fold", "CountWagons", "Fraction", "TimeMean", "pred",
+                         "pred_final"]] \
                 .to_csv(out_dir / "curve_predictions.csv", index=False)
             save_models(finals, model_dir, "curve_xgboost", curve_features, {
                 "target": {"column": "TimeMean", "unit": "s", "normalized_by": norm,
@@ -457,7 +471,7 @@ def main(argv=None) -> int:
                     len(wag), len(wag[KEY].drop_duplicates()), wag["ClearTime"].median())
         wagon_features = features + WAGON_FEATURES
         wag, finals, info = train_long(wag, wagon_features, "ClearTime", cfg, args.seed,
-                                       n_seeds, device, None)
+                                       n_seeds, device, None, fit_on)
         info["all"] = log_split_metrics("wagon clearance", wag, "ClearTime")
         noise = (wag["ClearTimeStd"] / np.sqrt(wag["Runs"])).median()
         logger.info("Monte Carlo standard error of the wagon mean (median): %.1f s", noise)
@@ -465,7 +479,8 @@ def main(argv=None) -> int:
         metrics["wagons"] = info
         if not args.dry_run:
             wag[KEY + ["Split", "Fold", "CountWagons", "Wagon", "WagonKind", "WagonOcc",
-                       "WagonUse", "WagonDistExit", "ClearTime", "ClearTimeStd", "Runs", "pred"]] \
+                       "WagonUse", "WagonDistExit", "ClearTime", "ClearTimeStd", "Runs", "pred",
+                       "pred_final"]] \
                 .to_csv(out_dir / "wagon_predictions.csv", index=False)
             save_models(finals, model_dir, "wagon_clear_xgboost", wagon_features, {
                 "target": {"column": "ClearTime", "unit": "s", "normalized_by": None,
@@ -489,7 +504,7 @@ def main(argv=None) -> int:
         logger.info("Train rows: %d scenarios; clearance median %.0f s", len(trn),
                     trn["TrainClearTime"].median())
         trn, finals, info = train_long(trn, features, "TrainClearTime", cfg, args.seed,
-                                       n_seeds, device, norm)
+                                       n_seeds, device, norm, fit_on)
         info["all"] = log_split_metrics("train clearance", trn, "TrainClearTime")
         for split in ("cv", "holdout"):
             part = trn[trn["Split"] == split]
@@ -501,7 +516,8 @@ def main(argv=None) -> int:
         metrics["train_clear"] = info
         if not args.dry_run:
             trn[KEY + ["Split", "Fold", "CountWagons", "TrainClearTime", "TrainClearTimeStd",
-                       "Runs", "pred"]].to_csv(out_dir / "train_clear_predictions.csv", index=False)
+                       "Runs", "pred", "pred_final"]].to_csv(
+                           out_dir / "train_clear_predictions.csv", index=False)
             save_models(finals, model_dir, "train_clear_xgboost", features, {
                 "target": {"column": "TrainClearTime", "unit": "s", "normalized_by": norm,
                            "meaning": "cas posledniho pruchodu nastupnimi dvermi cele soupravy "

@@ -92,13 +92,21 @@ campaigns:
     campaign_dir: 03_data/00_raw/scenarios_v8
     check_runs: 03_data/00_raw/scenarios_v8/check_runs.csv
     premovement_fill: null
+  v9:
+    # STANDARDNI kampan (pipeline.py new 2026-12-16 11:21): seed 49, 1400 scenaru, focus null; nastaveni v campaign_dir/campaign.yaml.
+    dataset: 03_data/02_processed_v9/unified_dataset.parquet
+    campaign_dir: 03_data/00_raw/scenarios_v9
+    check_runs: 03_data/00_raw/scenarios_v9/check_runs.csv
+    premovement_fill: null
 
 # Kampane bez prepinace --campaigns. Od 2026-11-22 v7+v8 (v8 zamerena, jen
 # spolu s v7). v1-v5 nesou artefakty lavky, v6 zaseknuti zadniho vozu; do
 # treninku nepatri, zustavaji jen pro srovnani (drive hlavni cislo z
-# v3+v4). Posledni polozka je zaroven vychozi kampan kroku 1-3 v
-# pipeline.py (EvacSafe.bat), tedy v8. Kroky 4-6 skonci chybou, dokud v8
-# neni zpracovana; samotnou v7 lze dal trenovat s --campaigns v7.
+# v3+v4). Vychozi kampan kroku 1-3 v pipeline.py (EvacSafe.bat) je
+# posledni polozka seznamu campaigns vyse. Kroky 4-6 skonci chybou, dokud
+# v8 neni zpracovana; samotnou v7 lze dal trenovat s --campaigns v7.
+# Novou standardni kampan zaklada "EvacSafe.bat new"; polozku do
+# campaigns pripise sam, sem ji pridejte, az se s ni ma trenovat.
 # Na stroji, kde se trenuje, musi lezet zpracovane datasety vsech
 # vybranych kampani (03_data git neprochazi).
 default_campaigns: [v7, v8]
@@ -174,3 +182,30 @@ feature_sets:
 # (trenink konci na 15 vozech). Metriky held-out se proto vykazuji zvlast
 # po poctu vozu.
 holdout_rule: validation_wagon_counts
+
+# TESTOVACI SADA (rozhodnuti uzivatele 2026-11-30). Pravidlo vyse drzi mimo
+# trenink cele pocty vozu (8 a 16). To je zatezovy test, ale (a) finalni
+# model pak 8 a 16 vozu nikdy nevidel, ackoli je aplikace pocita, (b) meri
+# tezsi ulohu nez realne pouziti a (c) podle teto sady se uz nekolikrat
+# rozhodovalo, takze neni nedotcena. Blok test_split proto zavadi druhe
+# pravidlo; 03_Build_Training_Data.py --test-split random ho zapne a
+# vystup jde do <tag>_test<procenta> (napr. v7+v8_inputs_test10), takze se
+# vysledky obou pravidel nikdy nesmichaji.
+#   unit: scenario  nahodne scenare (vsechny behy scenare jdou spolecne),
+#                   rovnomerne pres pocty vozu a kampane. Krizova validace
+#                   na zbytku zustava po sestavach (GroupKFold by consist).
+#                   DUVOD pro scenar a ne sestavu: v7+v8 maji jen 199
+#                   sestav na 600 scenaru a pro 3-6 a 9-11 vozu jen DVE
+#                   sestavy na pocet vozu (az 34 scenaru na sestavu);
+#                   vyber po sestavach by byl nevyvazeny a uzivatel
+#                   aplikace kratke soupravy stejne sklada z tychz sestav.
+#                   Test tedy odpovida na "novy scenar", CV na "novou
+#                   sestavu" - CV je prisnejsi.
+#   unit: consist   nahodne cele sestavy (prisnejsi, nevyvazene).
+# Podil 0.10 je metodicka volba, ne normativni mez: ~60 scenaru, chyba
+# MAPE na nich ma nejistotu asi +-0,4 procentniho bodu.
+test_split:
+  fraction: 0.10
+  unit: scenario
+  # Vlastni seed: testovaci sada se nesmi zmenit s --seed treninku.
+  seed: 20261130
